@@ -1,0 +1,375 @@
+import type {
+  AIProviderId,
+  AppearancePatch,
+  ChatRequestPayload,
+  ChatStreamChunk,
+  ExpressionId,
+  ProviderHealthStatus,
+} from '../types/mina';
+
+export interface ProviderResolvedInfo {
+  provider: AIProviderId;
+  providerLabel?: string;
+  fallbackFrom?: AIProviderId;
+  fallbackNotice?: string;
+}
+
+export interface SendChatCallbacks {
+  onDelta?: (chunkText: string) => void;
+  onSentiment?: (expression: ExpressionId) => void;
+  onAppearance?: (patch: AppearancePatch) => void;
+  onProviderResolved?: (info: ProviderResolvedInfo) => void;
+  signal?: AbortSignal;
+}
+
+export interface SendChatResult {
+  text: string;
+  model?: string;
+  expression?: ExpressionId;
+  appearancePatch?: AppearancePatch;
+  provider?: AIProviderId;
+  providerLabel?: string;
+  fallbackFrom?: AIProviderId;
+  fallbackNotice?: string;
+}
+
+export interface ClientAIProvider {
+  readonly id: AIProviderId;
+  readonly label: string;
+  readonly available: boolean;
+  sendMessage(
+    payload: ChatRequestPayload,
+    callbacks?: SendChatCallbacks
+  ): Promise<SendChatResult>;
+  transcribeAudio?(
+    audioBase64: string,
+    mimeType: string
+  ): Promise<{ text: string; model?: string }>;
+  synthesizeSpeech?(
+    text: string,
+    expression?: ExpressionId,
+    voiceName?: string,
+    signal?: AbortSignal
+  ): Promise<{ audioBase64: string; mimeType: string; model?: string }>;
+}
+
+export interface ProviderDescriptor {
+  id: AIProviderId;
+  label: string;
+  description: string;
+  available: boolean;
+  badgeText?: string;
+}
+
+export const REGISTERED_PROVIDERS: ProviderDescriptor[] = [
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    description:
+      'Provedor principal com streaming, visão de tela, voz e transcrição.',
+    available: true,
+  },
+  {
+    id: 'nvidia',
+    label: 'NVIDIA NIM',
+    description:
+      'Modelos hospedados na infraestrutura NVIDIA NIM (Llama 3.3, Nemotron, Qwen).',
+    available: true,
+  },
+  {
+    id: 'groq',
+    label: 'Groq (Free Tier)',
+    description:
+      'Inferência ultrarrápida com cota gratuita compatível com OpenAI.',
+    available: true,
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter (Free)',
+    description:
+      'Acesso a modelos gratuitos (:free) e roteamento comunitário.',
+    available: true,
+  },
+  {
+    id: 'free-llm',
+    label: 'Free LLM API',
+    description:
+      'Endpoint gratuito compatível com OpenAI pronto para uso e contingência.',
+    available: true,
+  },
+];
+
+class UnifiedBackendClientProvider implements ClientAIProvider {
+  readonly id: AIProviderId;
+  readonly label: string;
+  readonly available = true;
+
+  constructor(id: AIProviderId, label: string) {
+    this.id = id;
+    this.label = label;
+  }
+
+  async sendMessage(
+    payload: ChatRequestPayload,
+    callbacks?: SendChatCallbacks
+  ): Promise<SendChatResult> {
+    const wantsStream = payload.stream !== false;
+    const requestPayload: ChatRequestPayload = {
+      ...payload,
+      providerId: payload.providerId ?? this.id,
+    };
+
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(requestPayload),
+      signal: callbacks?.signal,
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+
+    if (!response.ok) {
+      let message = `Erro HTTP ${response.status} ao conversar com a Mina.`;
+      try {
+        const errData = (await response.json()) as { error?: string };
+        if (errData.error) {
+          message = errData.error;
+        }
+      } catch {
+        // Fallback para mensagem padrão
+      }
+      throw new Error(message);
+    }
+
+    if (!wantsStream || !contentType.includes('text/event-stream')) {
+      const data = (await response.json()) as {
+        text?: string;
+        model?: string;
+        expression?: ExpressionId;
+        appearancePatch?: AppearancePatch;
+        provider?: AIProviderId;
+        providerLabel?: string;
+        fallbackFrom?: AIProviderId;
+        fallbackNotice?: string;
+        error?: string;
+      };
+      if (data.error) {
+        throw new Error(data.error);
+      }
+      if (data.provider) {
+        callbacks?.onProviderResolved?.({
+          provider: data.provider,
+          providerLabel: data.providerLabel,
+          fallbackFrom: data.fallbackFrom,
+          fallbackNotice: data.fallbackNotice,
+        });
+      }
+      if (data.expression) {
+        callbacks?.onSentiment?.(data.expression);
+      }
+      if (data.appearancePatch) {
+        callbacks?.onAppearance?.(data.appearancePatch);
+      }
+      return {
+        text: data.text ?? '',
+        model: data.model,
+        expression: data.expression,
+        appearancePatch: data.appearancePatch,
+        provider: data.provider,
+        providerLabel: data.providerLabel,
+        fallbackFrom: data.fallbackFrom,
+        fallbackNotice: data.fallbackNotice,
+      };
+    }
+
+    if (!response.body) {
+      throw new Error(
+        'O navegador não recebeu o fluxo de resposta do servidor.'
+      );
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulated = '';
+    let resolvedModel: string | undefined;
+    let resolvedExpression: ExpressionId | undefined;
+    let resolvedAppearance: AppearancePatch | undefined;
+    let resolvedProvider: AIProviderId | undefined;
+    let resolvedProviderLabel: string | undefined;
+    let resolvedFallbackFrom: AIProviderId | undefined;
+    let resolvedFallbackNotice: string | undefined;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split('\n\n');
+      buffer = events.pop() ?? '';
+
+      for (const rawEvent of events) {
+        const lines = rawEvent.split('\n');
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          const jsonStr = line.slice(6).trim();
+          if (!jsonStr) continue;
+
+          let parsed: ChatStreamChunk;
+          try {
+            parsed = JSON.parse(jsonStr) as ChatStreamChunk;
+          } catch {
+            continue;
+          }
+
+          if (parsed.type === 'provider' && parsed.provider) {
+            resolvedProvider = parsed.provider;
+            resolvedProviderLabel = parsed.providerLabel;
+            resolvedFallbackFrom = parsed.fallbackFrom;
+            resolvedFallbackNotice = parsed.fallbackNotice;
+            callbacks?.onProviderResolved?.({
+              provider: parsed.provider,
+              providerLabel: parsed.providerLabel,
+              fallbackFrom: parsed.fallbackFrom,
+              fallbackNotice: parsed.fallbackNotice,
+            });
+          } else if (parsed.type === 'sentiment' && parsed.expression) {
+            resolvedExpression = parsed.expression;
+            callbacks?.onSentiment?.(parsed.expression);
+          } else if (parsed.type === 'appearance' && parsed.appearancePatch) {
+            resolvedAppearance = parsed.appearancePatch;
+            callbacks?.onAppearance?.(parsed.appearancePatch);
+          } else if (parsed.type === 'delta' && parsed.text) {
+            accumulated += parsed.text;
+            callbacks?.onDelta?.(parsed.text);
+          } else if (parsed.type === 'done') {
+            resolvedModel = parsed.model;
+            if (parsed.provider) resolvedProvider = parsed.provider;
+            if (parsed.providerLabel) resolvedProviderLabel = parsed.providerLabel;
+            if (parsed.fallbackFrom) resolvedFallbackFrom = parsed.fallbackFrom;
+            if (parsed.fallbackNotice) resolvedFallbackNotice = parsed.fallbackNotice;
+            if (parsed.expression) {
+              resolvedExpression = parsed.expression;
+            }
+            if (parsed.appearancePatch) {
+              resolvedAppearance = parsed.appearancePatch;
+            }
+          } else if (parsed.type === 'error') {
+            throw new Error(
+              parsed.error || 'Ocorreu um erro durante a resposta da Mina.'
+            );
+          }
+        }
+      }
+    }
+
+    return {
+      text: accumulated.trim(),
+      model: resolvedModel,
+      expression: resolvedExpression,
+      appearancePatch: resolvedAppearance,
+      provider: resolvedProvider,
+      providerLabel: resolvedProviderLabel,
+      fallbackFrom: resolvedFallbackFrom,
+      fallbackNotice: resolvedFallbackNotice,
+    };
+  }
+
+  async transcribeAudio(
+    audioBase64: string,
+    mimeType: string
+  ): Promise<{ text: string; model?: string }> {
+    const response = await fetch('/api/transcribe', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ audioBase64, mimeType }),
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      text?: string;
+      model?: string;
+      error?: string;
+    };
+
+    if (!response.ok) {
+      throw new Error(
+        data.error || `Erro HTTP ${response.status} ao transcrever sua fala.`
+      );
+    }
+
+    return {
+      text: (data.text ?? '').trim(),
+      model: data.model,
+    };
+  }
+
+  async synthesizeSpeech(
+    text: string,
+    expression?: ExpressionId,
+    voiceName?: string,
+    signal?: AbortSignal
+  ): Promise<{ audioBase64: string; mimeType: string; model?: string }> {
+    const response = await fetch('/api/speak', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text, expression, voiceName }),
+      signal,
+    });
+
+    const data = (await response.json().catch(() => ({}))) as {
+      audioBase64?: string;
+      mimeType?: string;
+      model?: string;
+      error?: string;
+    };
+
+    if (!response.ok || !data.audioBase64) {
+      throw new Error(
+        data.error || `Erro HTTP ${response.status} ao gerar a voz da Mina.`
+      );
+    }
+
+    return {
+      audioBase64: data.audioBase64,
+      mimeType: data.mimeType || 'audio/wav',
+      model: data.model,
+    };
+  }
+}
+
+export async function fetchProviderHealth(): Promise<ProviderHealthStatus> {
+  const response = await fetch('/api/health');
+  if (!response.ok) {
+    throw new Error('Não foi possível verificar o estado do servidor.');
+  }
+  return (await response.json()) as ProviderHealthStatus;
+}
+
+export async function resetProviderCooldowns(): Promise<ProviderHealthStatus> {
+  const response = await fetch('/api/health/reset', {
+    method: 'POST',
+  });
+  if (!response.ok) {
+    throw new Error('Não foi possível retestar os provedores.');
+  }
+  return (await response.json()) as ProviderHealthStatus;
+}
+
+const providerClients = new Map<AIProviderId, ClientAIProvider>(
+  REGISTERED_PROVIDERS.map((p) => [
+    p.id,
+    new UnifiedBackendClientProvider(p.id, p.label),
+  ])
+);
+
+export function getClientProvider(providerId: AIProviderId): ClientAIProvider {
+  return (
+    providerClients.get(providerId) ?? providerClients.get('gemini')!
+  );
+}

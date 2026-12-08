@@ -1,0 +1,6 @@
+{
+  "name": "Mina — Assistente Virtual Anime",
+  "description": "Assistente virtual pessoal com avatar anime interativo, figurinos oficiais, estados expressivos e conversa em tempo real com Gemini.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

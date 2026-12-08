@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191038" />
+      <stop offset="55%" stop-color="#0F0A22" />
+      <stop offset="100%" stop-color="#0B0818" />
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="48%">
+      <stop offset="0%" stop-color="#F5A8D5" stop-opacity="0.34" />
+      <stop offset="55%" stop-color="#8B5CF6" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#0B0818" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="petal" x1="20%" y1="10%" x2="85%" y2="90%">
+      <stop offset="0%" stop-color="#FFD4EC" />
+      <stop offset="52%" stop-color="#F5A8D5" />
+      <stop offset="100%" stop-color="#C4A7FF" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="220" fill="url(#glow)" />
+  <g transform="translate(256 264) scale(10.8) translate(-16 -15.5)">
+    <path
+      d="M16 3.5c1.8 2.4 2.5 5 1.8 7.5 2.4-.7 5.1 0 7.4 1.8-1.5 2.6-3.7 4.2-6.3 4.6 1.9 1.9 2.7 4.5 2.1 7.3-2.8-.2-5.1-1.5-6.7-3.7-1.6 2.2-3.9 3.5-6.7 3.7-.6-2.8.2-5.4 2.1-7.3-2.6-.4-4.8-2-6.3-4.6 2.3-1.8 5-2.5 7.4-1.8-.7-2.5 0-5.1 1.8-7.5L16 6l1.4-2.5z"
+      fill="url(#petal)"
+    />
+    <circle cx="16" cy="15.5" r="2.2" fill="#F5F0FF" />
+  </g>
+</svg>

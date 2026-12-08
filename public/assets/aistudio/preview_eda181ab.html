@@ -1,0 +1,487 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mina - LED Matrix</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background:
+        radial-gradient(ellipse at center, #29213e, #11101b 75%);
+    font-family: sans-serif;
+    color: #e9d8ff;
+}
+
+.interface {
+    width: min(92vw, 650px);
+    text-align: center;
+}
+
+.device {
+    padding: 22px;
+    border-radius: 32px;
+    background: linear-gradient(145deg, #302a42, #15131f);
+    border: 1px solid #8064a7;
+    box-shadow:
+        0 25px 80px #0009,
+        inset 0 1px 2px #ffffff22,
+        0 0 35px #a77bff22;
+}
+
+.screen {
+    position: relative;
+    overflow: hidden;
+    border-radius: 18px;
+    background: #090c16;
+    border: 2px solid #44345f;
+    box-shadow:
+        inset 0 0 35px #000,
+        0 0 20px #a77bff22;
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+}
+
+.header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 5px 18px;
+}
+
+.logo {
+    font-size: 21px;
+    font-weight: bold;
+    letter-spacing: 5px;
+    color: #d9b5ff;
+}
+
+.indicator {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    color: #9d91b9;
+    letter-spacing: 2px;
+}
+
+.led {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #b9ffca;
+    box-shadow: 0 0 10px #8cffb5;
+}
+
+.controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 9px;
+    margin-top: 20px;
+}
+
+button {
+    padding: 10px 16px;
+    color: #e6d5ff;
+    background: #302744;
+    border: 1px solid #765a9e;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: .2s;
+}
+
+button:hover {
+    background: #594276;
+    transform: translateY(-2px);
+}
+
+.status {
+    margin-top: 18px;
+    color: #a99abc;
+    font-size: 12px;
+    letter-spacing: 2px;
+}
+
+.footer {
+    margin-top: 22px;
+    color: #786b91;
+    font-size: 11px;
+    letter-spacing: 2px;
+}
+</style>
+</head>
+
+<body>
+
+<main class="interface">
+
+    <div class="header">
+        <div class="logo">MINA</div>
+        <div class="indicator">
+            <span class="led"></span>
+            ONLINE
+        </div>
+    </div>
+
+    <div class="device">
+        <div class="screen">
+            <canvas id="matrix" width="640" height="480"></canvas>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button onclick="setExpression('happy')">Feliz</button>
+        <button onclick="setExpression('curious')">Curiosa</button>
+        <button onclick="setExpression('surprised')">Surpresa</button>
+        <button onclick="setExpression('sleepy')">Sonolenta</button>
+        <button onclick="setExpression('normal')">Normal</button>
+    </div>
+
+    <div class="status" id="status">
+        MINA ESTÁ OBSERVANDO VOCÊ ✨
+    </div>
+
+    <div class="footer">
+        DIGITAL COMPANION SYSTEM · MINA v0.1
+    </div>
+
+</main>
+
+<script>
+const canvas = document.getElementById("matrix");
+const ctx = canvas.getContext("2d");
+
+const W = 64;
+const H = 48;
+const SIZE = 10;
+
+const colors = {
+    off: "#17202b",
+    white: "#f5dfff",
+    pink: "#ff91c8",
+    purple: "#bd8aff",
+    blue: "#8cd9ff",
+    dark: "#62417f"
+};
+
+let expression = "normal";
+let targetExpression = "normal";
+
+let pointer = { x: 0, y: 0 };
+let eyeOffset = { x: 0, y: 0 };
+
+let blink = 0;
+let nextBlink = 180;
+let frame = 0;
+
+let grid = [];
+
+function createGrid() {
+    grid = Array.from({ length: H }, () =>
+        Array(W).fill(null)
+    );
+}
+
+
+function pixel(x, y, color = "white") {
+    // Converter coordenadas para posições inteiras da matriz
+    const px = Math.round(x);
+    const py = Math.round(y);
+
+    // Verificar os limites da matriz
+    if (
+        px >= 0 && px < W &&
+        py >= 0 && py < H
+    ) {
+        grid[py][px] = colors[color] || color;
+    }
+}
+
+
+function rect(x, y, w, h, color) {
+    for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) {
+            pixel(x + i, y + j, color);
+        }
+    }
+}
+
+function ellipse(cx, cy, rx, ry, color) {
+    for (let y = -ry; y <= ry; y++) {
+        for (let x = -rx; x <= rx; x++) {
+            if ((x*x)/(rx*rx) + (y*y)/(ry*ry) <= 1) {
+                pixel(cx + x, cy + y, color);
+            }
+        }
+    }
+}
+
+function line(x1, y1, x2, y2, color) {
+    const dx = Math.abs(x2 - x1);
+    const dy = Math.abs(y2 - y1);
+    const sx = x1 < x2 ? 1 : -1;
+    const sy = y1 < y2 ? 1 : -1;
+    let err = dx - dy;
+
+    while (true) {
+        pixel(x1, y1, color);
+
+        if (x1 === x2 && y1 === y2) break;
+
+        const e2 = 2 * err;
+
+        if (e2 > -dy) {
+            err -= dy;
+            x1 += sx;
+        }
+
+        if (e2 < dx) {
+            err += dx;
+            y1 += sy;
+        }
+    }
+}
+
+// Olhos com movimento independente
+
+function drawEye(cx, cy, offsetX, offsetY, closed) {
+    if (closed) {
+        line(cx - 5, cy, cx, cy + 1, "pink");
+        line(cx, cy + 1, cx + 5, cy, "pink");
+        return;
+    }
+
+    // Contorno
+    ellipse(cx, cy, 6, 8, "purple");
+
+    // Interior
+    ellipse(cx, cy, 4, 6, "white");
+
+    // Íris
+    ellipse(
+        cx + offsetX,
+        cy + offsetY,
+        3,
+        4,
+        "purple"
+    );
+
+    // Pupila
+    pixel(cx + offsetX, cy + offsetY, "dark");
+
+    // Brilho
+    pixel(cx + offsetX - 1, cy + offsetY - 2, "white");
+    pixel(cx + offsetX + 1, cy + offsetY + 2, "pink");
+}
+
+// Boca
+
+function drawMouth(type) {
+    const x = 32;
+    const y = 34;
+
+    if (type === "happy") {
+        line(x - 4, y - 1, x, y + 2, "pink");
+        line(x, y + 2, x + 4, y - 1, "pink");
+        pixel(x, y + 3, "pink");
+    }
+
+    else if (type === "surprised") {
+        ellipse(x, y, 2, 4, "pink");
+    }
+
+    else if (type === "sleepy") {
+        line(x - 3, y, x + 3, y, "pink");
+    }
+
+    else {
+        line(x - 3, y, x, y + 1, "pink");
+        line(x, y + 1, x + 3, y, "pink");
+    }
+}
+
+// Renderização do rosto
+
+function drawFace() {
+    createGrid();
+
+    const closed = blink > 0;
+
+    let eyeY = 23;
+    let eyeDistance = 13;
+
+    if (expression === "sleepy") eyeY = 25;
+
+    // Sobrancelhas
+    if (expression !== "sleepy") {
+        line(17, 12, 22, expression === "curious" ? 10 : 12, "pink");
+        line(42, expression === "curious" ? 10 : 12, 47, 12, "pink");
+    }
+
+    // Olhos
+    drawEye(
+        20,
+        eyeY,
+        eyeOffset.x,
+        eyeOffset.y,
+        closed
+    );
+
+    drawEye(
+        44,
+        eyeY,
+        eyeOffset.x,
+        eyeOffset.y,
+        closed
+    );
+
+    // Bochechas
+    for (let i = 0; i < 4; i++) {
+        pixel(12 + i, 30, "pink");
+        pixel(48 + i, 30, "pink");
+    }
+
+    // Boca
+    if (!closed) drawMouth(expression);
+
+    // Brilhinhos decorativos
+    if (expression === "happy") {
+        pixel(8, 17, "blue");
+        pixel(55, 17, "blue");
+        pixel(10, 19, "blue");
+        pixel(53, 19, "blue");
+    }
+
+    if (expression === "surprised") {
+        pixel(15, 9, "pink");
+        pixel(48, 9, "pink");
+    }
+
+    // Renderização da matriz
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Fundo
+    ctx.fillStyle = "#090c16";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Grade de LEDs
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const px = x * SIZE + SIZE / 2;
+            const py = y * SIZE + SIZE / 2;
+
+            ctx.beginPath();
+            ctx.arc(px, py, 2, 0, Math.PI * 2);
+            ctx.fillStyle = colors.off;
+            ctx.fill();
+        }
+    }
+
+    // LEDs acesos
+    for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+            const color = grid[y][x];
+
+            if (!color) continue;
+
+            const px = x * SIZE + SIZE / 2;
+            const py = y * SIZE + SIZE / 2;
+
+            ctx.shadowBlur = 9;
+            ctx.shadowColor = color;
+            ctx.beginPath();
+            ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+        }
+    }
+}
+
+// Acompanhar cursor
+
+function updateEyes() {
+    const max = 2;
+
+    eyeOffset.x += (pointer.x * max - eyeOffset.x) * 0.12;
+    eyeOffset.y += (pointer.y * max - eyeOffset.y) * 0.12;
+}
+
+canvas.addEventListener("pointermove", event => {
+    const r = canvas.getBoundingClientRect();
+
+    pointer.x = Math.max(-1, Math.min(1,
+        ((event.clientX - r.left) / r.width - .5) * 2
+    ));
+
+    pointer.y = Math.max(-1, Math.min(1,
+        ((event.clientY - r.top) / r.height - .5) * 2
+    ));
+});
+
+canvas.addEventListener("pointerleave", () => {
+    pointer.x = 0;
+    pointer.y = 0;
+});
+
+// Expressões
+
+function setExpression(value) {
+    expression = value;
+
+    const labels = {
+        normal: "MINA ESTÁ OBSERVANDO VOCÊ ✨",
+        happy: "MINA ESTÁ FELIZ! ♡",
+        curious: "MINA ESTÁ CURIOSA...",
+        surprised: "OH! O QUE FOI ISSO?",
+        sleepy: "MINA ESTÁ COM SONINHO..."
+    };
+
+    document.getElementById("status").textContent =
+        labels[value];
+}
+
+// Piscadas e animação
+
+function animate() {
+    frame++;
+
+    updateEyes();
+
+    if (frame >= nextBlink && blink === 0) {
+        blink = 1;
+        nextBlink = frame + 180 + Math.random() * 220;
+    }
+
+    if (blink > 0) {
+        blink++;
+
+        if (blink > 8) blink = 0;
+    }
+
+    drawFace();
+
+    requestAnimationFrame(animate);
+}
+
+animate();
+</script>
+
+</body>
+</html>
