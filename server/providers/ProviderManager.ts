@@ -10,12 +10,16 @@ import {
   DEFAULT_GEMINI_MODEL,
   getDefaultModelForProvider,
   getModelsForProvider,
+  inferTtsProviderFromVoice,
   resolveModelForProvider,
+  resolveVoiceIdForProvider,
 } from '../config/models.ts';
 import type {
   AIProvider,
   ProviderGenerateInput,
   ProviderGenerateResult,
+  ProviderSynthesizeInput,
+  ProviderSynthesizeResult,
 } from './AIProvider.ts';
 import { GeminiProvider, ProviderRequestError } from './GeminiProvider.ts';
 import {
@@ -77,10 +81,19 @@ export interface FailoverExecutionResult {
   fallbackNotice?: string;
 }
 
+export interface FailoverSpeechResult {
+  result: ProviderSynthesizeResult;
+  usedProvider: AIProviderId;
+  usedProviderLabel: string;
+  fallbackFrom?: AIProviderId;
+  fallbackNotice?: string;
+}
+
 export class ProviderManager {
   readonly gemini = new GeminiProvider();
   private readonly providers: Map<AIProviderId, AIProvider>;
   private readonly cooldownUntil = new Map<AIProviderId, number>();
+  private readonly ttsCooldownUntil = new Map<AIProviderId, number>();
 
   constructor() {
     this.providers = new Map<AIProviderId, AIProvider>([
@@ -132,12 +145,35 @@ export class ProviderManager {
 
   resetCooldowns(): void {
     this.cooldownUntil.clear();
+    this.ttsCooldownUntil.clear();
+  }
+
+  private isTtsInCooldown(id: AIProviderId): boolean {
+    const until = this.ttsCooldownUntil.get(id);
+    if (!until) return false;
+    if (Date.now() >= until) {
+      this.ttsCooldownUntil.delete(id);
+      return false;
+    }
+    return true;
+  }
+
+  private markTtsCooldown(id: AIProviderId, err: ProviderRequestError): void {
+    if (err.code === 'ABORTED' || err.code === 'EMPTY_TTS_TEXT') return;
+    const duration =
+      err.code === 'API_KEY_INVALID' || err.code === 'MISSING_API_KEY'
+        ? AUTH_COOLDOWN_MS
+        : DEFAULT_COOLDOWN_MS;
+    this.ttsCooldownUntil.set(id, Date.now() + duration);
   }
 
   getHealthStatus(): ProviderHealthStatus {
     const providerStatuses: ProviderStatusInfo[] = FAILOVER_ORDER.map((id) => {
       const provider = this.getProvider(id);
       const configured = provider.isConfigured();
+      const supportsTts = Boolean(
+        provider.isTtsConfigured?.() && provider.synthesizeSpeech
+      );
       const cooldownRemainingMs = this.getCooldownRemainingMs(id);
       const meta = PROVIDER_METADATA[id];
 
@@ -151,6 +187,7 @@ export class ProviderManager {
         label: provider.displayName,
         description: meta.description,
         configured,
+        supportsTts,
         status,
         defaultModel: getDefaultModelForProvider(id),
         models: getModelsForProvider(id),
@@ -384,6 +421,134 @@ export class ProviderManager {
         'Nenhum provedor de IA disponível respondeu no momento.',
         503,
         'ALL_PROVIDERS_UNAVAILABLE'
+      )
+    );
+  }
+
+  private buildTtsCandidateChain(
+    requestedProviderId: AIProviderId | undefined,
+    voiceName: string | undefined,
+    autoFallback: boolean
+  ): AIProviderId[] {
+    const inferred = inferTtsProviderFromVoice(voiceName);
+    const primary: AIProviderId =
+      requestedProviderId && this.providers.has(requestedProviderId)
+        ? requestedProviderId
+        : inferred;
+
+    if (!autoFallback) {
+      return [primary];
+    }
+
+    const ttsOrder: AIProviderId[] = [];
+    const seen = new Set<AIProviderId>();
+    const addIfEligible = (id: AIProviderId) => {
+      if (seen.has(id)) return;
+      const p = this.getProvider(id);
+      if (p.synthesizeSpeech && p.isTtsConfigured?.()) {
+        seen.add(id);
+        ttsOrder.push(id);
+      }
+    };
+
+    // Primeiro o provedor solicitado e o provedor nativo da voz escolhida
+    seen.add(primary);
+    ttsOrder.push(primary);
+    addIfEligible(inferred);
+
+    const others = FAILOVER_ORDER.filter((id) => !seen.has(id)).filter((id) => {
+      const p = this.getProvider(id);
+      return Boolean(p.synthesizeSpeech && p.isTtsConfigured?.());
+    });
+
+    for (const id of others.filter((id) => !this.isTtsInCooldown(id))) {
+      seen.add(id);
+      ttsOrder.push(id);
+    }
+    for (const id of others.filter((id) => this.isTtsInCooldown(id))) {
+      seen.add(id);
+      ttsOrder.push(id);
+    }
+
+    return ttsOrder;
+  }
+
+  async synthesizeSpeechWithFailover(
+    requestedProviderId: AIProviderId | undefined,
+    autoFallback: boolean,
+    input: ProviderSynthesizeInput
+  ): Promise<FailoverSpeechResult> {
+    const candidates = this.buildTtsCandidateChain(
+      requestedProviderId,
+      input.voiceName,
+      autoFallback
+    );
+    const primaryProvider = this.getProvider(candidates[0]);
+    let lastError: ProviderRequestError | null = null;
+
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidateId = candidates[i];
+      const provider = this.getProvider(candidateId);
+
+      if (!provider.synthesizeSpeech || !provider.isTtsConfigured?.()) {
+        const missingErr = new ProviderRequestError(
+          `Síntese de voz em ${provider.displayName} não está configurada no servidor.`,
+          503,
+          'TTS_UNAVAILABLE'
+        );
+        lastError = missingErr;
+        if (!autoFallback || i === candidates.length - 1) {
+          throw missingErr;
+        }
+        continue;
+      }
+
+      try {
+        const result = await provider.synthesizeSpeech({
+          ...input,
+          voiceName: resolveVoiceIdForProvider(candidateId, input.voiceName),
+        });
+        this.ttsCooldownUntil.delete(candidateId);
+        const isFallback = candidateId !== candidates[0];
+        return {
+          result,
+          usedProvider: candidateId,
+          usedProviderLabel: provider.displayName,
+          ...(isFallback
+            ? {
+                fallbackFrom: candidates[0],
+                fallbackNotice: `Voz em ${primaryProvider.displayName} indisponível — alternada para ${provider.displayName}.`,
+              }
+            : {}),
+        };
+      } catch (err) {
+        const classified =
+          err instanceof ProviderRequestError
+            ? err
+            : new ProviderRequestError(
+                `Falha ao sintetizar voz em ${provider.displayName}.`,
+                503,
+                'TTS_ERROR'
+              );
+        this.markTtsCooldown(candidateId, classified);
+        lastError = classified;
+
+        if (
+          classified.code === 'EMPTY_TTS_TEXT' ||
+          !autoFallback ||
+          i === candidates.length - 1
+        ) {
+          throw classified;
+        }
+      }
+    }
+
+    throw (
+      lastError ??
+      new ProviderRequestError(
+        'Nenhum provedor de voz configurado respondeu no momento.',
+        503,
+        'TTS_UNAVAILABLE'
       )
     );
   }

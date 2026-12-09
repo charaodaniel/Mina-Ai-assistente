@@ -3,14 +3,27 @@ import {
   defaultLipSyncEngine,
   type LipSyncMouthState,
 } from '../lip-sync/LipSyncEngine';
-import type { AIProviderId, ExpressionId, VoiceName } from '../types/mina';
+import type {
+  AIProviderId,
+  ExpressionId,
+  VoiceName,
+  VoiceProviderId,
+  VoiceProviderPreference,
+} from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
+import { synthesizeSpeechLocally } from './localVoiceEngine';
+import { getVoicePitchHint, inferVoiceProvider } from './voiceCatalog';
 
 export interface UseVoiceOutputOptions {
   providerId: AIProviderId;
+  voiceProvider: VoiceProviderPreference;
+  autoFallbackEnabled: boolean;
+  localVoiceFallbackEnabled: boolean;
+  avoidBrowserNarrator: boolean;
   voiceName: VoiceName;
   voiceVolume: number;
   onSpeakingChange?: (isSpeaking: boolean) => void;
+  onProviderNotice?: (notice: string) => void;
   onError?: (message: string) => void;
 }
 
@@ -24,26 +37,15 @@ export interface UseVoiceOutputResult {
     messageId: string,
     text: string,
     expression?: ExpressionId,
-    overrideVoiceName?: VoiceName
+    overrideVoiceName?: VoiceName,
+    overrideProviderId?: VoiceProviderId
   ) => Promise<void>;
   stopSpeaking: () => void;
 }
 
-const VOICE_PITCH_HINTS: Record<VoiceName, number> = {
-  Leda: 1.15,
-  Laomedeia: 1.18,
-  Aoede: 1.12,
-  Despina: 1.1,
-  Achernar: 1.13,
-  Autonoe: 1.16,
-  Vindemiatrix: 1.09,
-  Sulafat: 1.08,
-  Zephyr: 1.14,
-  Kore: 1.04,
-  Puck: 1.12,
-};
-
-function pickPtBrYouthfulVoice(): SpeechSynthesisVoice | null {
+function pickPtBrYouthfulVoice(
+  avoidGoogleNarrator: boolean
+): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return null;
   }
@@ -53,12 +55,22 @@ function pickPtBrYouthfulVoice(): SpeechSynthesisVoice | null {
   );
   if (ptVoices.length === 0) return null;
 
-  const preferredFemale = ptVoices.find((v) =>
+  const candidates = avoidGoogleNarrator
+    ? ptVoices.filter(
+        (v) => !/google\s+portugu|espeak/i.test(v.name)
+      )
+    : ptVoices;
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  const preferredFemale = candidates.find((v) =>
     /francisca|thalita|maria|luciana|raquel|vitória|vitoria|camila|fernanda|helena|female|natural/i.test(
       v.name
     )
   );
-  return preferredFemale ?? ptVoices[0] ?? null;
+  return preferredFemale ?? candidates[0] ?? null;
 }
 
 function shouldFallbackToBrowserSpeech(message: string): boolean {
@@ -70,6 +82,10 @@ function shouldFallbackToBrowserSpeech(message: string): boolean {
     lower.includes('resource_exhausted') ||
     lower.includes('indispon') ||
     lower.includes('não está configurada') ||
+    lower.includes('não está configurado') ||
+    lower.includes('não possui síntese') ||
+    lower.includes('nenhum provedor') ||
+    lower.includes('inválida') ||
     lower.includes('falha') ||
     lower.includes('suporta síntese')
   );
@@ -77,9 +93,14 @@ function shouldFallbackToBrowserSpeech(message: string): boolean {
 
 export function useVoiceOutput({
   providerId,
+  voiceProvider,
+  autoFallbackEnabled,
+  localVoiceFallbackEnabled,
+  avoidBrowserNarrator,
   voiceName,
   voiceVolume,
   onSpeakingChange,
+  onProviderNotice,
   onError,
 }: UseVoiceOutputOptions): UseVoiceOutputResult {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(
@@ -92,6 +113,7 @@ export function useVoiceOutput({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
   const analyserRafRef = useRef<number | null>(null);
   const fallbackPulseRef = useRef<number | null>(null);
@@ -124,6 +146,7 @@ export function useVoiceOutput({
   }, []);
 
   const stopSpeaking = useCallback(() => {
+    requestIdRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
 
@@ -152,8 +175,15 @@ export function useVoiceOutput({
   }, [onSpeakingChange, stopAudioMeter]);
 
   useEffect(() => {
+    const cache = audioCacheRef.current;
     return () => {
       stopSpeaking();
+      for (const value of cache.values()) {
+        if (value.startsWith('blob:')) {
+          URL.revokeObjectURL(value);
+        }
+      }
+      cache.clear();
     };
   }, [stopSpeaking]);
 
@@ -199,7 +229,16 @@ export function useVoiceOutput({
 
   const playBrowserSpeechFallback = useCallback(
     (text: string, targetVoice: VoiceName): boolean => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      if (
+        avoidBrowserNarrator ||
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window)
+      ) {
+        return false;
+      }
+
+      const picked = pickPtBrYouthfulVoice(avoidBrowserNarrator);
+      if (!picked) {
         return false;
       }
 
@@ -207,11 +246,8 @@ export function useVoiceOutput({
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = 'pt-BR';
-        const picked = pickPtBrYouthfulVoice();
-        if (picked) {
-          utterance.voice = picked;
-        }
-        utterance.pitch = VOICE_PITCH_HINTS[targetVoice] ?? 1.12;
+        utterance.voice = picked;
+        utterance.pitch = getVoicePitchHint(targetVoice);
         utterance.rate = 1.04;
         utterance.volume = volumeRef.current;
 
@@ -248,61 +284,147 @@ export function useVoiceOutput({
         return false;
       }
     },
-    [onSpeakingChange, stopAudioMeter]
+    [avoidBrowserNarrator, onSpeakingChange, stopAudioMeter]
   );
+
+  const cacheAudioUrl = useCallback((key: string, url: string) => {
+    const cache = audioCacheRef.current;
+    if (cache.size > 20) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey) {
+        const oldestVal = cache.get(oldestKey);
+        if (oldestVal?.startsWith('blob:')) {
+          URL.revokeObjectURL(oldestVal);
+        }
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(key, url);
+  }, []);
 
   const speakMessage = useCallback(
     async (
       messageId: string,
       text: string,
       expression?: ExpressionId,
-      overrideVoiceName?: VoiceName
+      overrideVoiceName?: VoiceName,
+      overrideProviderId?: VoiceProviderId
     ) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
       const targetVoice = overrideVoiceName ?? voiceName;
+      const targetTtsProvider: VoiceProviderId =
+        overrideProviderId ??
+        (voiceProvider !== 'auto'
+          ? voiceProvider
+          : inferVoiceProvider(targetVoice));
 
       stopSpeaking();
+      const reqId = requestIdRef.current;
 
       const controller = new AbortController();
       abortRef.current = controller;
       setSpeakingMessageId(messageId);
       setIsSynthesizing(true);
 
-      try {
-        const cacheKey = `${targetVoice}:${expression ?? 'normal'}:${trimmed}`;
-        let dataUrl = audioCacheRef.current.get(cacheKey);
-
-        if (!dataUrl) {
-          const provider = getClientProvider(providerId);
-          if (!provider.synthesizeSpeech) {
-            throw new Error('O provedor selecionado não suporta síntese de voz.');
-          }
-
-          const result = await provider.synthesizeSpeech(
-            trimmed,
-            expression,
-            targetVoice,
-            controller.signal
-          );
-          dataUrl = `data:${result.mimeType};base64,${result.audioBase64}`;
-          if (audioCacheRef.current.size > 20) {
-            const oldestKey = audioCacheRef.current.keys().next().value;
-            if (oldestKey) {
-              audioCacheRef.current.delete(oldestKey);
-            }
-          }
-          audioCacheRef.current.set(cacheKey, dataUrl);
+      const synthesizeCloudUrl = async (
+        cloudProviderId: AIProviderId,
+        allowCloudFallback: boolean
+      ): Promise<string> => {
+        const provider = getClientProvider(cloudProviderId);
+        if (!provider.synthesizeSpeech) {
+          throw new Error('O provedor selecionado não suporta síntese de voz.');
         }
 
-        if (controller.signal.aborted) {
+        const result = await provider.synthesizeSpeech(
+          trimmed,
+          expression,
+          targetVoice,
+          {
+            ttsProviderId: cloudProviderId,
+            autoFallback: allowCloudFallback,
+            signal: controller.signal,
+          }
+        );
+        if (result.fallbackNotice) {
+          onProviderNotice?.(result.fallbackNotice);
+        }
+        return `data:${result.mimeType};base64,${result.audioBase64}`;
+      };
+
+      const synthesizeLocalUrl = async (): Promise<string> => {
+        const { objectUrl } = await synthesizeSpeechLocally(trimmed, {
+          voiceName: targetVoice,
+          signal: controller.signal,
+          onStatus: (status) => {
+            if (!controller.signal.aborted && reqId === requestIdRef.current) {
+              onProviderNotice?.(status);
+            }
+          },
+        });
+        return objectUrl;
+      };
+
+      try {
+        const cacheKey = `${targetTtsProvider}:${targetVoice}:${expression ?? 'normal'}:${trimmed}`;
+        let audioUrl = audioCacheRef.current.get(cacheKey);
+
+        if (!audioUrl) {
+          if (targetTtsProvider === 'local') {
+            try {
+              audioUrl = await synthesizeLocalUrl();
+            } catch (localErr) {
+              if (
+                controller.signal.aborted ||
+                reqId !== requestIdRef.current ||
+                !autoFallbackEnabled
+              ) {
+                throw localErr;
+              }
+              onProviderNotice?.(
+                'Voz neural local indisponível — usando voz em nuvem.'
+              );
+              audioUrl = await synthesizeCloudUrl(providerId, true);
+            }
+          } else {
+            try {
+              audioUrl = await synthesizeCloudUrl(
+                targetTtsProvider,
+                autoFallbackEnabled
+              );
+            } catch (cloudErr) {
+              if (controller.signal.aborted || reqId !== requestIdRef.current) {
+                throw cloudErr;
+              }
+              if (localVoiceFallbackEnabled) {
+                onProviderNotice?.(
+                  'Voz em nuvem indisponível — usando voz neural local (0 req).'
+                );
+                audioUrl = await synthesizeLocalUrl();
+              } else {
+                throw cloudErr;
+              }
+            }
+          }
+
+          if (controller.signal.aborted || reqId !== requestIdRef.current) {
+            if (audioUrl.startsWith('blob:')) {
+              URL.revokeObjectURL(audioUrl);
+            }
+            return;
+          }
+
+          cacheAudioUrl(cacheKey, audioUrl);
+        }
+
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
           return;
         }
 
         setIsSynthesizing(false);
 
-        const audio = new Audio(dataUrl);
+        const audio = new Audio(audioUrl);
         audio.volume = volumeRef.current;
         audioRef.current = audio;
 
@@ -332,7 +454,7 @@ export function useVoiceOutput({
         startLipSyncMeter(audio);
         await audio.play();
       } catch (err) {
-        if (controller.signal.aborted) {
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
           return;
         }
 
@@ -364,7 +486,11 @@ export function useVoiceOutput({
       }
     },
     [
+      autoFallbackEnabled,
+      cacheAudioUrl,
+      localVoiceFallbackEnabled,
       onError,
+      onProviderNotice,
       onSpeakingChange,
       playBrowserSpeechFallback,
       providerId,
@@ -372,6 +498,7 @@ export function useVoiceOutput({
       stopAudioMeter,
       stopSpeaking,
       voiceName,
+      voiceProvider,
     ]
   );
 

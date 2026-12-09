@@ -3,15 +3,27 @@ import type {
   AppearancePatch,
   ExpressionId,
 } from '../../src/types/mina.ts';
-import { resolveModelForProvider } from '../config/models.ts';
+import {
+  resolveModelForProvider,
+  resolveVoiceIdForProvider,
+} from '../config/models.ts';
 import { getSystemInstructionForMode } from '../prompts/minaPersona.ts';
 import type {
   AIProvider,
   ProviderGenerateInput,
   ProviderGenerateResult,
+  ProviderSynthesizeInput,
+  ProviderSynthesizeResult,
 } from './AIProvider.ts';
 import { ProviderRequestError } from './GeminiProvider.ts';
 import { extractAndStripTags, StreamingTagFilter } from './tagParser.ts';
+
+export interface OpenAICompatibleTtsConfig {
+  isConfigured: () => boolean;
+  synthesizeSpeech: (
+    input: ProviderSynthesizeInput
+  ) => Promise<ProviderSynthesizeResult>;
+}
 
 export interface OpenAICompatibleConfig {
   id: AIProviderId;
@@ -23,6 +35,7 @@ export interface OpenAICompatibleConfig {
   requiresKey: boolean;
   isEnabled?: () => boolean;
   extraHeaders?: () => Record<string, string>;
+  tts?: OpenAICompatibleTtsConfig;
 }
 
 interface ChatCompletionPayload {
@@ -226,6 +239,23 @@ export class OpenAICompatibleProvider implements AIProvider {
       return Boolean(this.cfg.getBaseUrl().trim());
     }
     return Boolean(this.cfg.getApiKey()?.trim());
+  }
+
+  isTtsConfigured(): boolean {
+    return Boolean(this.cfg.tts?.isConfigured());
+  }
+
+  async synthesizeSpeech(
+    input: ProviderSynthesizeInput
+  ): Promise<ProviderSynthesizeResult> {
+    if (!this.cfg.tts || !this.cfg.tts.isConfigured()) {
+      throw new ProviderRequestError(
+        `${this.displayName} não possui síntese de voz configurada no servidor.`,
+        503,
+        'TTS_UNAVAILABLE'
+      );
+    }
+    return this.cfg.tts.synthesizeSpeech(input);
   }
 
   private buildMessages(input: ProviderGenerateInput) {
@@ -518,18 +548,337 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 }
 
+function cleanTtsInput(text: string): string {
+  const cleaned = text
+    .replace(/\[\[mood:[a-z]+\]\]/gi, '')
+    .replace(/\[\[appearance:[^\]]*\]\]/gi, '')
+    .replace(/[*_`#]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1800);
+  if (!cleaned) {
+    throw new ProviderRequestError(
+      'Nenhum texto disponível para síntese de voz.',
+      400,
+      'EMPTY_TTS_TEXT'
+    );
+  }
+  return cleaned;
+}
+
+function wrapPcm16MonoAsWav(pcm: Buffer, sampleRate = 22050): Buffer {
+  if (
+    pcm.length >= 12 &&
+    pcm.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    pcm.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return pcm;
+  }
+
+  const header = Buffer.alloc(44);
+  const byteRate = sampleRate * 2;
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function buildSpeechEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/audio/speech')) {
+    return trimmed;
+  }
+  return `${trimmed}/audio/speech`;
+}
+
+let cachedNvidiaVoices: { voices: string[]; fetchedAt: number } | null = null;
+
+async function fetchNvidiaVoiceCatalog(
+  synthesizeUrl: string,
+  apiKey: string
+): Promise<string[]> {
+  if (
+    cachedNvidiaVoices &&
+    Date.now() - cachedNvidiaVoices.fetchedAt < 10 * 60_000
+  ) {
+    return cachedNvidiaVoices.voices;
+  }
+  try {
+    const listUrl = synthesizeUrl.replace(/\/synthesize\/?$/, '/list_voices');
+    const resp = await fetch(listUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as Record<string, unknown>;
+    const collected: string[] = [];
+    for (const [key, val] of Object.entries(data)) {
+      if (
+        val &&
+        typeof val === 'object' &&
+        Array.isArray((val as { voices?: unknown }).voices)
+      ) {
+        for (const v of (val as { voices: unknown[] }).voices) {
+          if (typeof v === 'string') collected.push(v);
+        }
+      } else if (Array.isArray(val)) {
+        for (const v of val) {
+          if (typeof v === 'string') collected.push(v);
+        }
+      } else if (typeof key === 'string' && key.includes('.')) {
+        collected.push(key);
+      }
+    }
+    cachedNvidiaVoices = { voices: collected, fetchedAt: Date.now() };
+    return collected;
+  } catch {
+    return [];
+  }
+}
+
+function pickNvidiaVoiceFromCatalog(
+  catalog: string[],
+  speakerHint: string,
+  language: string
+): string | null {
+  if (catalog.length === 0) return null;
+  const langToken = language.toUpperCase();
+  const speakerLower = speakerHint.toLowerCase();
+
+  const exactLangSpeaker = catalog.find(
+    (v) =>
+      v.toUpperCase().includes(langToken) &&
+      v.toLowerCase().includes(speakerLower)
+  );
+  if (exactLangSpeaker) return exactLangSpeaker;
+
+  const langFemale = catalog.find(
+    (v) =>
+      v.toUpperCase().includes(langToken) &&
+      /aria|sofia|louise|mia|emma|camila|female/i.test(v)
+  );
+  if (langFemale) return langFemale;
+
+  const anyLang = catalog.find((v) => v.toUpperCase().includes(langToken));
+  if (anyLang) return anyLang;
+
+  const anySpeaker = catalog.find((v) =>
+    v.toLowerCase().includes(speakerLower)
+  );
+  if (anySpeaker) return anySpeaker;
+
+  return catalog[0] ?? null;
+}
+
+async function synthesizeNvidiaMagpieSpeech(
+  input: ProviderSynthesizeInput
+): Promise<ProviderSynthesizeResult> {
+  const apiKey = process.env.NVIDIA_API_KEY?.trim();
+  if (!apiKey) {
+    throw new ProviderRequestError(
+      'A chave NVIDIA_API_KEY não está configurada no servidor.',
+      503,
+      'MISSING_API_KEY'
+    );
+  }
+
+  const cleanText = cleanTtsInput(input.text);
+  const functionId =
+    process.env.NVIDIA_TTS_FUNCTION_ID?.trim() ||
+    '877104f7-e885-42b9-8de8-f6e4c6303969';
+  const endpoint =
+    process.env.NVIDIA_TTS_URL?.trim() ||
+    `https://${functionId}.invocation.api.nvcf.nvidia.com/v1/audio/synthesize`;
+
+  const configuredLang = process.env.NVIDIA_TTS_LANGUAGE?.trim() || 'pt-BR';
+  const speaker = resolveVoiceIdForProvider('nvidia', input.voiceName);
+  const sampleRateHz = 22050;
+
+  const callNvidiaTts = async (language: string, voice: string) => {
+    const form = new FormData();
+    form.append('text', cleanText);
+    form.append('language', language);
+    form.append('voice', voice);
+    form.append('encoding', 'LINEAR_PCM');
+    form.append('sample_rate_hz', String(sampleRateHz));
+
+    const { signal, cleanup } = createMergedSignal(undefined, 25_000);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: form,
+        signal,
+      });
+      return response;
+    } finally {
+      cleanup();
+    }
+  };
+
+  const primaryVoice =
+    configuredLang.toLowerCase().startsWith('pt')
+      ? `Magpie-Multilingual.PT-BR.${speaker}`
+      : `Magpie-Multilingual.EN-US.${speaker}`;
+
+  let response = await callNvidiaTts(configuredLang, primaryVoice);
+
+  if (response.status === 400 || response.status === 404 || response.status === 422) {
+    const catalog = await fetchNvidiaVoiceCatalog(endpoint, apiKey);
+    const discovered = pickNvidiaVoiceFromCatalog(
+      catalog,
+      speaker,
+      configuredLang
+    );
+    if (discovered && discovered !== primaryVoice) {
+      response = await callNvidiaTts(configuredLang, discovered);
+    } else {
+      const fallbackEnVoice = `Magpie-Multilingual.EN-US.${speaker}`;
+      if (fallbackEnVoice !== primaryVoice) {
+        response = await callNvidiaTts('en-US', fallbackEnVoice);
+      }
+    }
+  }
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw classifyHttpFailure('NVIDIA NIM TTS', response.status, errText);
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const rawBuffer = Buffer.from(await response.arrayBuffer());
+  if (rawBuffer.length === 0) {
+    throw new ProviderRequestError(
+      'NVIDIA NIM TTS retornou um áudio vazio.',
+      502,
+      'EMPTY_TTS_AUDIO'
+    );
+  }
+
+  const isMp3OrOgg =
+    contentType.includes('mpeg') ||
+    contentType.includes('mp3') ||
+    contentType.includes('ogg');
+  const finalBuffer = isMp3OrOgg
+    ? rawBuffer
+    : wrapPcm16MonoAsWav(rawBuffer, sampleRateHz);
+
+  return {
+    audioBase64: finalBuffer.toString('base64'),
+    mimeType: isMp3OrOgg ? contentType.split(';')[0] : 'audio/wav',
+    model: 'nvidia/magpie-tts-multilingual',
+  };
+}
+
+async function synthesizeOpenAISpeechEndpoint(params: {
+  providerName: string;
+  endpoint: string;
+  apiKey?: string;
+  requiresKey: boolean;
+  model: string;
+  voice: string;
+  text: string;
+  responseFormat: 'wav' | 'mp3';
+  extraHeaders?: Record<string, string>;
+}): Promise<ProviderSynthesizeResult> {
+  const cleanText = cleanTtsInput(params.text);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(params.extraHeaders ?? {}),
+  };
+  if (params.apiKey?.trim()) {
+    headers.Authorization = `Bearer ${params.apiKey.trim()}`;
+  } else if (params.requiresKey) {
+    throw new ProviderRequestError(
+      `A chave de API de ${params.providerName} não está configurada no servidor.`,
+      503,
+      'MISSING_API_KEY'
+    );
+  }
+
+  const { signal, cleanup } = createMergedSignal(undefined, 25_000);
+  try {
+    const response = await fetch(params.endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: params.model,
+        input: cleanText,
+        voice: params.voice,
+        response_format: params.responseFormat,
+      }),
+      signal,
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw classifyHttpFailure(params.providerName, response.status, errText);
+    }
+
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length === 0) {
+      throw new ProviderRequestError(
+        `${params.providerName} retornou um áudio vazio.`,
+        502,
+        'EMPTY_TTS_AUDIO'
+      );
+    }
+
+    const headerMime = (response.headers.get('content-type') || '')
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+    const mimeType = headerMime.startsWith('audio/')
+      ? headerMime
+      : params.responseFormat === 'mp3'
+        ? 'audio/mpeg'
+        : 'audio/wav';
+
+    return {
+      audioBase64: buffer.toString('base64'),
+      mimeType,
+      model: params.model,
+    };
+  } catch (err) {
+    if (err instanceof ProviderRequestError) throw err;
+    throw new ProviderRequestError(
+      `Falha de conexão com ${params.providerName}.`,
+      503,
+      'UPSTREAM_UNAVAILABLE'
+    );
+  } finally {
+    cleanup();
+  }
+}
+
 export function createNvidiaProvider(): OpenAICompatibleProvider {
   return new OpenAICompatibleProvider({
     id: 'nvidia',
     displayName: 'NVIDIA NIM',
     description:
-      'Modelos hospedados na infraestrutura NVIDIA NIM (Llama 3.3, Nemotron, Qwen 2.5).',
+      'Modelos hospedados na infraestrutura NVIDIA NIM (Llama 3.3, Nemotron, Qwen 2.5) e voz Magpie-TTS.',
     envHint: 'NVIDIA_API_KEY',
     requiresKey: true,
     getBaseUrl: () =>
       process.env.NVIDIA_BASE_URL?.trim() ||
       'https://integrate.api.nvidia.com/v1',
     getApiKey: () => process.env.NVIDIA_API_KEY,
+    tts: {
+      isConfigured: () => Boolean(process.env.NVIDIA_API_KEY?.trim()),
+      synthesizeSpeech: synthesizeNvidiaMagpieSpeech,
+    },
   });
 }
 
@@ -538,12 +887,30 @@ export function createGroqProvider(): OpenAICompatibleProvider {
     id: 'groq',
     displayName: 'Groq (Free Tier)',
     description:
-      'Inferência ultrarrápida com cota gratuita compatível com OpenAI.',
+      'Inferência ultrarrápida com cota gratuita compatível com OpenAI e voz Orpheus.',
     envHint: 'GROQ_API_KEY',
     requiresKey: true,
     getBaseUrl: () =>
       process.env.GROQ_BASE_URL?.trim() || 'https://api.groq.com/openai/v1',
     getApiKey: () => process.env.GROQ_API_KEY,
+    tts: {
+      isConfigured: () => Boolean(process.env.GROQ_API_KEY?.trim()),
+      synthesizeSpeech: (input) =>
+        synthesizeOpenAISpeechEndpoint({
+          providerName: 'Groq TTS',
+          endpoint: buildSpeechEndpoint(
+            process.env.GROQ_BASE_URL?.trim() || 'https://api.groq.com/openai/v1'
+          ),
+          apiKey: process.env.GROQ_API_KEY,
+          requiresKey: true,
+          model:
+            process.env.GROQ_TTS_MODEL_ID?.trim() ||
+            'canopylabs/orpheus-v1-english',
+          voice: resolveVoiceIdForProvider('groq', input.voiceName),
+          text: input.text,
+          responseFormat: 'wav',
+        }),
+    },
   });
 }
 
@@ -563,6 +930,26 @@ export function createOpenRouterProvider(): OpenAICompatibleProvider {
       'HTTP-Referer': process.env.APP_URL?.trim() || 'http://localhost:3000',
       'X-Title': 'Mina Assistente Virtual',
     }),
+    tts: {
+      isConfigured: () =>
+        Boolean(
+          process.env.OPENROUTER_TTS_URL?.trim() &&
+            process.env.OPENROUTER_API_KEY?.trim()
+        ),
+      synthesizeSpeech: (input) =>
+        synthesizeOpenAISpeechEndpoint({
+          providerName: 'OpenRouter TTS',
+          endpoint: buildSpeechEndpoint(
+            process.env.OPENROUTER_TTS_URL?.trim() || ''
+          ),
+          apiKey: process.env.OPENROUTER_API_KEY,
+          requiresKey: true,
+          model: process.env.OPENROUTER_TTS_MODEL_ID?.trim() || 'tts-1',
+          voice: resolveVoiceIdForProvider('openrouter', input.voiceName),
+          text: input.text,
+          responseFormat: 'mp3',
+        }),
+    },
   });
 }
 
@@ -580,5 +967,21 @@ export function createFreeLLMProvider(): OpenAICompatibleProvider {
       process.env.FREE_LLM_BASE_URL?.trim() ||
       'https://text.pollinations.ai/openai',
     getApiKey: () => process.env.FREE_LLM_API_KEY,
+    tts: {
+      isConfigured: () => Boolean(process.env.FREE_LLM_TTS_URL?.trim()),
+      synthesizeSpeech: (input) =>
+        synthesizeOpenAISpeechEndpoint({
+          providerName: 'Free TTS API',
+          endpoint: buildSpeechEndpoint(
+            process.env.FREE_LLM_TTS_URL?.trim() || ''
+          ),
+          apiKey: process.env.FREE_LLM_API_KEY,
+          requiresKey: false,
+          model: process.env.FREE_LLM_TTS_MODEL_ID?.trim() || 'tts-1',
+          voice: resolveVoiceIdForProvider('free-llm', input.voiceName),
+          text: input.text,
+          responseFormat: 'mp3',
+        }),
+    },
   });
 }

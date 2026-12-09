@@ -36,6 +36,78 @@ export function resolveVoiceName(requested?: string): SupportedVoiceName {
   return 'Leda';
 }
 
+export function inferTtsProviderFromVoice(voiceId?: string): AIProviderId {
+  if (!voiceId) return 'gemini';
+  if (voiceId.startsWith('nvidia:')) return 'nvidia';
+  if (voiceId.startsWith('groq:')) return 'groq';
+  if (voiceId.startsWith('free-llm:')) return 'free-llm';
+  return 'gemini';
+}
+
+export function resolveVoiceIdForProvider(
+  providerId: AIProviderId,
+  requestedVoice?: string
+): string {
+  switch (providerId) {
+    case 'nvidia': {
+      if (requestedVoice === 'nvidia:sofia') return 'Sofia';
+      if (requestedVoice === 'nvidia:louise') return 'Louise';
+      if (requestedVoice === 'nvidia:aria') return 'Aria';
+      // Mapeia vozes Gemini equivalentes se houver fallback automático
+      if (requestedVoice === 'Despina' || requestedVoice === 'Achernar') {
+        return 'Sofia';
+      }
+      if (requestedVoice === 'Aoede' || requestedVoice === 'Vindemiatrix') {
+        return 'Louise';
+      }
+      return 'Aria';
+    }
+    case 'groq': {
+      if (requestedVoice === 'groq:diana') return 'diana';
+      if (requestedVoice === 'groq:autumn') return 'autumn';
+      if (requestedVoice === 'groq:troy') return 'troy';
+      if (requestedVoice === 'groq:hannah') return 'hannah';
+      if (requestedVoice === 'Despina' || requestedVoice === 'Achernar') {
+        return 'diana';
+      }
+      if (requestedVoice === 'Sulafat' || requestedVoice === 'Vindemiatrix') {
+        return 'autumn';
+      }
+      if (requestedVoice === 'Puck') return 'troy';
+      return 'hannah';
+    }
+    case 'free-llm':
+    case 'openrouter': {
+      if (requestedVoice === 'free-llm:shimmer') return 'shimmer';
+      if (requestedVoice === 'free-llm:alloy') return 'alloy';
+      if (requestedVoice === 'free-llm:nova') return 'nova';
+      return 'nova';
+    }
+    case 'gemini':
+    default: {
+      if (
+        requestedVoice &&
+        (AVAILABLE_VOICE_NAMES as readonly string[]).includes(requestedVoice)
+      ) {
+        return requestedVoice;
+      }
+      if (requestedVoice === 'nvidia:sofia' || requestedVoice === 'groq:diana') {
+        return 'Despina';
+      }
+      if (requestedVoice === 'nvidia:louise') {
+        return 'Aoede';
+      }
+      if (requestedVoice === 'groq:autumn') {
+        return 'Sulafat';
+      }
+      if (requestedVoice === 'groq:troy') {
+        return 'Puck';
+      }
+      return 'Leda';
+    }
+  }
+}
+
 export const AVAILABLE_GEMINI_MODELS: ProviderModelOption[] = [
   {
     id: 'gemini-3.1-flash-lite',

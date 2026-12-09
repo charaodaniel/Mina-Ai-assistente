@@ -137,7 +137,7 @@ export interface AppearanceSettings {
   expressionOverride: ExpressionId | 'auto';
 }
 
-export type VoiceName =
+export type GeminiVoiceName =
   | 'Leda'
   | 'Laomedeia'
   | 'Aoede'
@@ -150,6 +150,53 @@ export type VoiceName =
   | 'Kore'
   | 'Puck';
 
+export type NvidiaVoiceName =
+  | 'nvidia:aria'
+  | 'nvidia:sofia'
+  | 'nvidia:louise';
+
+export type GroqVoiceName =
+  | 'groq:hannah'
+  | 'groq:diana'
+  | 'groq:autumn'
+  | 'groq:troy';
+
+export type CustomOpenAIVoiceName =
+  | 'free-llm:nova'
+  | 'free-llm:shimmer'
+  | 'free-llm:alloy';
+
+export type LocalVoiceName =
+  | 'local:F1'
+  | 'local:F2'
+  | 'local:F3'
+  | 'local:F4'
+  | 'local:F5';
+
+export type VoiceName =
+  | GeminiVoiceName
+  | NvidiaVoiceName
+  | GroqVoiceName
+  | CustomOpenAIVoiceName
+  | LocalVoiceName;
+
+export type VoiceProviderId = 'local' | AIProviderId;
+
+export type VoiceProviderPreference = 'auto' | VoiceProviderId;
+
+export type SttMode = 'local-whisper' | 'browser' | 'cloud';
+
+export interface VoiceOptionMeta {
+  id: VoiceName;
+  provider: VoiceProviderId;
+  providerLabel: string;
+  label: string;
+  badge?: string;
+  languageHint?: string;
+  description: string;
+  samplePhrase: string;
+}
+
 export interface AppSettings {
   activeCharacterId: CharacterId;
   activeProvider: AIProviderId;
@@ -157,10 +204,14 @@ export interface AppSettings {
   modelId: string;
   streamingEnabled: boolean;
   autoSendVoice: boolean;
+  sttMode: SttMode;
   wakeWordEnabled: boolean;
   voiceReplyEnabled: boolean;
+  voiceProvider: VoiceProviderPreference;
   voiceName: VoiceName;
   voiceVolume: number;
+  localVoiceFallbackEnabled: boolean;
+  avoidBrowserNarrator: boolean;
   memoryEnabled: boolean;
   persistenceEnabled: boolean;
   selfVisionEnabled: boolean;
@@ -242,6 +293,7 @@ export interface ProviderStatusInfo {
   label: string;
   description: string;
   configured: boolean;
+  supportsTts: boolean;
   status: 'ready' | 'unconfigured' | 'cooldown';
   defaultModel: string;
   models: ProviderModelOption[];

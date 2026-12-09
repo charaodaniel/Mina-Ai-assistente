@@ -33,6 +33,22 @@ export interface SendChatResult {
   fallbackNotice?: string;
 }
 
+export interface SynthesizeSpeechOptions {
+  ttsProviderId?: AIProviderId;
+  autoFallback?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface SynthesizeSpeechResult {
+  audioBase64: string;
+  mimeType: string;
+  model?: string;
+  provider?: AIProviderId;
+  providerLabel?: string;
+  fallbackFrom?: AIProviderId;
+  fallbackNotice?: string;
+}
+
 export interface ClientAIProvider {
   readonly id: AIProviderId;
   readonly label: string;
@@ -49,8 +65,8 @@ export interface ClientAIProvider {
     text: string,
     expression?: ExpressionId,
     voiceName?: string,
-    signal?: AbortSignal
-  ): Promise<{ audioBase64: string; mimeType: string; model?: string }>;
+    options?: SynthesizeSpeechOptions | AbortSignal
+  ): Promise<SynthesizeSpeechResult>;
 }
 
 export interface ProviderDescriptor {
@@ -311,14 +327,34 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
     text: string,
     expression?: ExpressionId,
     voiceName?: string,
-    signal?: AbortSignal
-  ): Promise<{ audioBase64: string; mimeType: string; model?: string }> {
+    options?: SynthesizeSpeechOptions | AbortSignal
+  ): Promise<SynthesizeSpeechResult> {
+    const isSignal =
+      options &&
+      typeof options === 'object' &&
+      'aborted' in options;
+    const signal = isSignal
+      ? (options as AbortSignal)
+      : (options as SynthesizeSpeechOptions | undefined)?.signal;
+    const ttsProviderId = isSignal
+      ? undefined
+      : (options as SynthesizeSpeechOptions | undefined)?.ttsProviderId;
+    const autoFallback = isSignal
+      ? true
+      : ((options as SynthesizeSpeechOptions | undefined)?.autoFallback ?? true);
+
     const response = await fetch('/api/speak', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ text, expression, voiceName }),
+      body: JSON.stringify({
+        text,
+        expression,
+        voiceName,
+        providerId: ttsProviderId ?? this.id,
+        autoFallback,
+      }),
       signal,
     });
 
@@ -326,6 +362,10 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       audioBase64?: string;
       mimeType?: string;
       model?: string;
+      provider?: AIProviderId;
+      providerLabel?: string;
+      fallbackFrom?: AIProviderId;
+      fallbackNotice?: string;
       error?: string;
     };
 
@@ -339,6 +379,10 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       audioBase64: data.audioBase64,
       mimeType: data.mimeType || 'audio/wav',
       model: data.model,
+      provider: data.provider,
+      providerLabel: data.providerLabel,
+      fallbackFrom: data.fallbackFrom,
+      fallbackNotice: data.fallbackNotice,
     };
   }
 }

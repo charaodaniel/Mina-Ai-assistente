@@ -1,8 +1,11 @@
+import { VALID_VOICE_NAME_SET } from '../core/voiceCatalog';
 import type {
   AppSettings,
   CharacterQuality,
   PersonalityConfig,
+  SttMode,
   VoiceName,
+  VoiceProviderPreference,
 } from '../types/mina';
 
 const SETTINGS_STORAGE_KEYS = {
@@ -26,20 +29,6 @@ export const DEFAULT_PERSONALITY: PersonalityConfig = {
   customInstructions: '',
 };
 
-const VALID_VOICE_NAMES = new Set<VoiceName>([
-  'Leda',
-  'Laomedeia',
-  'Aoede',
-  'Despina',
-  'Achernar',
-  'Autonoe',
-  'Vindemiatrix',
-  'Sulafat',
-  'Zephyr',
-  'Kore',
-  'Puck',
-]);
-
 export const DEFAULT_RUNTIME_SETTINGS: AppSettings = {
   activeCharacterId: 'mina',
   activeProvider: 'gemini',
@@ -47,10 +36,14 @@ export const DEFAULT_RUNTIME_SETTINGS: AppSettings = {
   modelId: 'gemini-3.1-flash-lite',
   streamingEnabled: true,
   autoSendVoice: true,
+  sttMode: 'local-whisper',
   wakeWordEnabled: true,
   voiceReplyEnabled: true,
+  voiceProvider: 'auto',
   voiceName: 'Leda',
   voiceVolume: 0.9,
+  localVoiceFallbackEnabled: true,
+  avoidBrowserNarrator: true,
   memoryEnabled: true,
   persistenceEnabled: true,
   selfVisionEnabled: true,
@@ -133,6 +126,26 @@ export function loadStoredSettings(): AppSettings {
         ? parsed.activeProvider
         : DEFAULT_RUNTIME_SETTINGS.activeProvider;
 
+    const validVoiceProvider: VoiceProviderPreference =
+      parsed.voiceProvider === 'auto' ||
+      parsed.voiceProvider === 'local' ||
+      parsed.voiceProvider === 'gemini' ||
+      parsed.voiceProvider === 'nvidia' ||
+      parsed.voiceProvider === 'groq' ||
+      parsed.voiceProvider === 'openrouter' ||
+      parsed.voiceProvider === 'free-llm'
+        ? parsed.voiceProvider
+        : DEFAULT_RUNTIME_SETTINGS.voiceProvider;
+
+    const validSttMode: SttMode =
+      parsed.sttMode === 'local-whisper' ||
+      parsed.sttMode === 'browser' ||
+      parsed.sttMode === 'cloud'
+        ? parsed.sttMode
+        : DEFAULT_RUNTIME_SETTINGS.sttMode;
+
+    const rawVoiceName = parsedChat.voiceName ?? parsed.voiceName;
+
     return {
       activeCharacterId: 'mina',
       activeProvider: validProvider,
@@ -150,6 +163,7 @@ export function loadStoredSettings(): AppSettings {
         typeof parsed.autoSendVoice === 'boolean'
           ? parsed.autoSendVoice
           : DEFAULT_RUNTIME_SETTINGS.autoSendVoice,
+      sttMode: validSttMode,
       wakeWordEnabled:
         typeof parsed.wakeWordEnabled === 'boolean'
           ? parsed.wakeWordEnabled
@@ -158,12 +172,21 @@ export function loadStoredSettings(): AppSettings {
         typeof parsed.voiceReplyEnabled === 'boolean'
           ? parsed.voiceReplyEnabled
           : DEFAULT_RUNTIME_SETTINGS.voiceReplyEnabled,
+      voiceProvider: validVoiceProvider,
       voiceName:
-        typeof parsed.voiceName === 'string' &&
-        VALID_VOICE_NAMES.has(parsed.voiceName as VoiceName)
-          ? (parsed.voiceName as VoiceName)
+        typeof rawVoiceName === 'string' &&
+        VALID_VOICE_NAME_SET.has(rawVoiceName as VoiceName)
+          ? (rawVoiceName as VoiceName)
           : DEFAULT_RUNTIME_SETTINGS.voiceName,
       voiceVolume,
+      localVoiceFallbackEnabled:
+        typeof parsed.localVoiceFallbackEnabled === 'boolean'
+          ? parsed.localVoiceFallbackEnabled
+          : DEFAULT_RUNTIME_SETTINGS.localVoiceFallbackEnabled,
+      avoidBrowserNarrator:
+        typeof parsed.avoidBrowserNarrator === 'boolean'
+          ? parsed.avoidBrowserNarrator
+          : DEFAULT_RUNTIME_SETTINGS.avoidBrowserNarrator,
       memoryEnabled:
         typeof parsed.memoryEnabled === 'boolean'
           ? parsed.memoryEnabled

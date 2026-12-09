@@ -306,6 +306,8 @@ async function createServer() {
       text?: unknown;
       expression?: unknown;
       voiceName?: unknown;
+      providerId?: unknown;
+      autoFallback?: unknown;
     };
 
     const text = typeof body.text === 'string' ? body.text.trim() : '';
@@ -323,17 +325,31 @@ async function createServer() {
         : undefined;
     const voiceName =
       typeof body.voiceName === 'string' ? body.voiceName : undefined;
+    const providerId: AIProviderId | undefined =
+      typeof body.providerId === 'string' &&
+      VALID_PROVIDER_IDS.has(body.providerId as AIProviderId)
+        ? (body.providerId as AIProviderId)
+        : undefined;
+    const autoFallback = body.autoFallback !== false;
 
     try {
-      const result = await providerManager.gemini.synthesizeSpeech({
-        text,
-        expression,
-        voiceName,
-      });
+      const execution = await providerManager.synthesizeSpeechWithFailover(
+        providerId,
+        autoFallback,
+        {
+          text,
+          expression,
+          voiceName,
+        }
+      );
       res.json({
-        audioBase64: result.audioBase64,
-        mimeType: result.mimeType,
-        model: result.model,
+        audioBase64: execution.result.audioBase64,
+        mimeType: execution.result.mimeType,
+        model: execution.result.model,
+        provider: execution.usedProvider,
+        providerLabel: execution.usedProviderLabel,
+        fallbackFrom: execution.fallbackFrom,
+        fallbackNotice: execution.fallbackNotice,
       });
     } catch (err) {
       const providerErr =

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AIProviderId } from '../types/mina';
+import type { AIProviderId, SttMode } from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
+import { transcribeAudioLocally } from './localVoiceEngine';
 
 export type VoiceStatus = 'idle' | 'recording' | 'transcribing';
 
@@ -18,8 +19,11 @@ export interface TranscriptReadyMeta {
 
 export interface UseVoiceInputOptions {
   providerId: AIProviderId;
+  sttMode?: SttMode;
+  autoFallbackEnabled?: boolean;
   isAssistantBusy?: boolean;
   onListeningChange?: (isListening: boolean) => void;
+  onSttStatus?: (status: string | null) => void;
   onTranscriptReady: (
     text: string,
     meta?: TranscriptReadyMeta
@@ -96,10 +100,39 @@ function mapMicErrorToPortuguese(err: unknown): string {
     : 'Não foi possível acessar o microfone.';
 }
 
+interface BrowserSpeechRecognitionEvent {
+  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type BrowserSpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+function getSpeechRecognitionCtor(): BrowserSpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    SpeechRecognition?: BrowserSpeechRecognitionCtor;
+    webkitSpeechRecognition?: BrowserSpeechRecognitionCtor;
+  };
+  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+}
+
 export function useVoiceInput({
   providerId,
+  sttMode = 'local-whisper',
+  autoFallbackEnabled = true,
   isAssistantBusy = false,
   onListeningChange,
+  onSttStatus,
   onTranscriptReady,
   onError,
 }: UseVoiceInputOptions): UseVoiceInputResult {
@@ -122,18 +155,26 @@ export function useVoiceInput({
   const meterActiveRef = useRef(false);
   const noiseFloorRef = useRef(0.012);
   const resumeTimeoutRef = useRef<number | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const browserTranscriptRef = useRef('');
 
   const handsFreeActiveRef = useRef(false);
   const voiceStatusRef = useRef<VoiceStatus>('idle');
   const isAssistantBusyRef = useRef(isAssistantBusy);
   const providerIdRef = useRef(providerId);
+  const sttModeRef = useRef<SttMode>(sttMode);
+  const autoFallbackRef = useRef(autoFallbackEnabled);
   const onListeningChangeRef = useRef(onListeningChange);
+  const onSttStatusRef = useRef(onSttStatus);
   const onTranscriptReadyRef = useRef(onTranscriptReady);
   const onErrorRef = useRef(onError);
 
   isAssistantBusyRef.current = isAssistantBusy;
   providerIdRef.current = providerId;
+  sttModeRef.current = sttMode;
+  autoFallbackRef.current = autoFallbackEnabled;
   onListeningChangeRef.current = onListeningChange;
+  onSttStatusRef.current = onSttStatus;
   onTranscriptReadyRef.current = onTranscriptReady;
   onErrorRef.current = onError;
 
@@ -159,8 +200,121 @@ export function useVoiceInput({
     }
   }, []);
 
+  const stopBrowserRecognition = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.stop();
+      } catch {
+        // Ignorar erro ao encerrar SpeechRecognition
+      }
+      recognitionRef.current = null;
+    }
+  }, []);
+
+  const startBrowserRecognitionIfWanted = useCallback(() => {
+    browserTranscriptRef.current = '';
+    if (sttModeRef.current !== 'browser') return;
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+    try {
+      const rec = new Ctor();
+      rec.lang = 'pt-BR';
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event) => {
+        const parts: string[] = [];
+        for (let i = 0; i < event.results.length; i += 1) {
+          const item = event.results[i]?.[0]?.transcript;
+          if (item) parts.push(item.trim());
+        }
+        const combined = parts.join(' ').trim();
+        if (combined) {
+          browserTranscriptRef.current = combined;
+        }
+      };
+      rec.onerror = () => {
+        // Silencioso: gravação de áudio segue via Whisper local se precisar
+      };
+      recognitionRef.current = rec;
+      rec.start();
+    } catch {
+      recognitionRef.current = null;
+    }
+  }, []);
+
+  const transcribeRecordedBlob = useCallback(
+    async (
+      blob: Blob,
+      recordedMime: string,
+      browserTranscript?: string
+    ): Promise<string> => {
+      const mode = sttModeRef.current;
+
+      if (mode === 'browser' && browserTranscript?.trim()) {
+        return browserTranscript.trim();
+      }
+
+      const cleanMime = recordedMime.split(';')[0] || 'audio/webm';
+
+      if (mode === 'local-whisper' || mode === 'browser') {
+        try {
+          const localText = await transcribeAudioLocally(blob, {
+            onStatus: (status) => onSttStatusRef.current?.(status),
+          });
+          return localText.trim();
+        } catch (localErr) {
+          if (!autoFallbackRef.current) {
+            throw localErr;
+          }
+          onSttStatusRef.current?.(
+            'Transcrição local indisponível — usando nuvem...'
+          );
+          const provider = getClientProvider(providerIdRef.current);
+          if (!provider.transcribeAudio) {
+            throw localErr;
+          }
+          const base64 = await blobToBase64(blob);
+          const result = await provider.transcribeAudio(base64, cleanMime);
+          return (result.text ?? '').trim();
+        } finally {
+          onSttStatusRef.current?.(null);
+        }
+      }
+
+      try {
+        const provider = getClientProvider(providerIdRef.current);
+        if (!provider.transcribeAudio) {
+          throw new Error('O provedor selecionado não suporta entrada por voz.');
+        }
+        const base64 = await blobToBase64(blob);
+        const result = await provider.transcribeAudio(base64, cleanMime);
+        return (result.text ?? '').trim();
+      } catch (cloudErr) {
+        if (!autoFallbackRef.current) {
+          throw cloudErr;
+        }
+        onSttStatusRef.current?.(
+          'Nuvem indisponível — transcrevendo via Whisper local (0 req)...'
+        );
+        try {
+          const localText = await transcribeAudioLocally(blob, {
+            onStatus: (status) => onSttStatusRef.current?.(status),
+          });
+          return localText.trim();
+        } finally {
+          onSttStatusRef.current?.(null);
+        }
+      }
+    },
+    []
+  );
+
   const cleanupMedia = useCallback(() => {
     stopSegmentTimers();
+    stopBrowserRecognition();
     if (resumeTimeoutRef.current !== null) {
       window.clearTimeout(resumeTimeoutRef.current);
       resumeTimeoutRef.current = null;
@@ -178,7 +332,7 @@ export function useVoiceInput({
     }
     recorderRef.current = null;
     setAudioLevel(0);
-  }, [stopSegmentTimers]);
+  }, [stopBrowserRecognition, stopSegmentTimers]);
 
   useEffect(() => {
     return () => {
@@ -413,13 +567,7 @@ export function useVoiceInput({
       setHandsFreePhase('transcribing');
 
       try {
-        const provider = getClientProvider(providerIdRef.current);
-        if (!provider.transcribeAudio) {
-          throw new Error('O provedor selecionado não suporta entrada por voz.');
-        }
-        const base64 = await blobToBase64(blob);
-        const cleanMime = recordedMime.split(';')[0] || 'audio/webm';
-        const result = await provider.transcribeAudio(base64, cleanMime);
+        const transcript = await transcribeRecordedBlob(blob, recordedMime);
 
         if (!handsFreeActiveRef.current) {
           cleanupMedia();
@@ -428,7 +576,7 @@ export function useVoiceInput({
           return;
         }
 
-        if (!result.text) {
+        if (!transcript) {
           setStatus('idle');
           if (isAssistantBusyRef.current) {
             setHandsFreePhase('waiting_mina');
@@ -444,7 +592,7 @@ export function useVoiceInput({
 
         setStatus('idle');
         setHandsFreePhase('waiting_mina');
-        await onTranscriptReadyRef.current(result.text, {
+        await onTranscriptReadyRef.current(transcript, {
           fromHandsFree: true,
         });
       } catch (err) {
@@ -476,7 +624,13 @@ export function useVoiceInput({
     if (analyser && timeData) {
       meterRafRef.current = window.requestAnimationFrame(sampleVad);
     }
-  }, [cleanupMedia, ensureAudioAnalyser, setStatus, stopSegmentTimers]);
+  }, [
+    cleanupMedia,
+    ensureAudioAnalyser,
+    setStatus,
+    stopSegmentTimers,
+    transcribeRecordedBlob,
+  ]);
 
   startHandsFreeSegmentRef.current = startHandsFreeSegment;
 
@@ -653,6 +807,8 @@ export function useVoiceInput({
         const wasCancelled = cancelledRef.current;
         const recordedMime = recorder.mimeType || mimeType || 'audio/webm';
         const recordedChunks = [...chunksRef.current];
+        const capturedBrowserText = browserTranscriptRef.current;
+        browserTranscriptRef.current = '';
         chunksRef.current = [];
 
         cleanupMedia();
@@ -664,7 +820,7 @@ export function useVoiceInput({
         }
 
         const blob = new Blob(recordedChunks, { type: recordedMime });
-        if (blob.size < 400) {
+        if (blob.size < 400 && !capturedBrowserText.trim()) {
           setStatus('idle');
           onErrorRef.current(
             'A gravação ficou curta demais. Fale um pouco mais perto do microfone.'
@@ -672,7 +828,11 @@ export function useVoiceInput({
           return;
         }
 
-        if (meterActiveRef.current && peakLevelRef.current < 0.015) {
+        if (
+          meterActiveRef.current &&
+          peakLevelRef.current < 0.015 &&
+          !capturedBrowserText.trim()
+        ) {
           setStatus('idle');
           onErrorRef.current(
             'Não detectei áudio no microfone. Verifique se o microfone não está silenciado e tente falar novamente.'
@@ -683,17 +843,13 @@ export function useVoiceInput({
         setStatus('transcribing');
 
         try {
-          const provider = getClientProvider(providerIdRef.current);
-          if (!provider.transcribeAudio) {
-            throw new Error(
-              'O provedor selecionado não suporta entrada por voz.'
-            );
-          }
-          const base64 = await blobToBase64(blob);
-          const cleanMime = recordedMime.split(';')[0] || 'audio/webm';
-          const result = await provider.transcribeAudio(base64, cleanMime);
+          const transcript = await transcribeRecordedBlob(
+            blob,
+            recordedMime,
+            capturedBrowserText
+          );
 
-          if (!result.text) {
+          if (!transcript) {
             setStatus('idle');
             onErrorRef.current(
               'Não consegui identificar fala nesse trecho. Tente falar novamente.'
@@ -702,7 +858,7 @@ export function useVoiceInput({
           }
 
           setStatus('idle');
-          await onTranscriptReadyRef.current(result.text, {
+          await onTranscriptReadyRef.current(transcript, {
             fromHandsFree: false,
           });
         } catch (err) {
@@ -715,6 +871,7 @@ export function useVoiceInput({
         }
       };
 
+      startBrowserRecognitionIfWanted();
       recorder.start(250);
       setStatus('recording');
       onListeningChangeRef.current?.(true);
@@ -738,7 +895,9 @@ export function useVoiceInput({
     ensureAudioAnalyser,
     isSupported,
     setStatus,
+    startBrowserRecognitionIfWanted,
     stopHandsFree,
+    transcribeRecordedBlob,
   ]);
 
   const stopAndTranscribe = useCallback(() => {

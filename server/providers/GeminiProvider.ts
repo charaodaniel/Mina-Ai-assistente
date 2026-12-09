@@ -1,7 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, type Content } from '@google/genai';
 import {
   resolveGeminiModelId,
-  resolveVoiceName,
+  resolveVoiceIdForProvider,
   TRANSCRIBE_GEMINI_MODEL,
   TTS_GEMINI_MODEL,
 } from '../config/models.ts';
@@ -246,6 +246,10 @@ export class GeminiProvider implements AIProvider {
 
   isConfigured(): boolean {
     return Boolean(process.env.GEMINI_API_KEY?.trim());
+  }
+
+  isTtsConfigured(): boolean {
+    return this.isConfigured();
   }
 
   async generateReply(
@@ -532,7 +536,7 @@ export class GeminiProvider implements AIProvider {
       input.expression && VALID_EXPRESSIONS.has(input.expression)
         ? input.expression
         : 'smiling';
-    const voiceName = resolveVoiceName(input.voiceName);
+    const voiceName = resolveVoiceIdForProvider('gemini', input.voiceName);
     const voicePersona =
       VOICE_PERSONA_STYLES[voiceName] ?? VOICE_PERSONA_STYLES.Leda;
     const vocalStyle = `${voicePersona} ${EXPRESSION_VOCAL_STYLES[expression]}`;

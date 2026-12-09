@@ -83,6 +83,7 @@ export default function App() {
   const [health, setHealth] = useState<ProviderHealthStatus | null>(null);
   const [draft, setDraft] = useState('');
   const [voiceInputError, setVoiceInputError] = useState<string | null>(null);
+  const [sttStatusNotice, setSttStatusNotice] = useState<string | null>(null);
   const [roomBgError, setRoomBgError] = useState(false);
   const [homeChatMinimized, setHomeChatMinimized] = useState<boolean>(() =>
     loadHomeChatMinimized()
@@ -198,8 +199,11 @@ export default function App() {
 
   const voice = useVoiceInput({
     providerId: settings.activeProvider,
+    sttMode: settings.sttMode,
+    autoFallbackEnabled: settings.autoFallbackEnabled,
     isAssistantBusy: isMinaBusyForMic,
     onListeningChange: chat.setListeningState,
+    onSttStatus: setSttStatusNotice,
     onError: (msg) => setVoiceInputError(msg),
     onTranscriptReady: async (transcript, meta) => {
       setVoiceInputError(null);
@@ -410,7 +414,7 @@ export default function App() {
                 streamingMessageId={chat.streamingMessageId}
                 errorMessage={voiceInputError || chat.errorMessage}
                 voiceOutputError={chat.voiceOutputError}
-                infoNotice={chat.activeProviderNotice}
+                infoNotice={sttStatusNotice || chat.activeProviderNotice}
                 speakingMessageId={chat.speakingMessageId}
                 isSynthesizingVoice={chat.isSynthesizingVoice}
                 isPlayingVoice={chat.isPlayingVoice}
@@ -438,7 +442,7 @@ export default function App() {
                 streamingMessageId={chat.streamingMessageId}
                 errorMessage={voiceInputError || chat.errorMessage}
                 voiceOutputError={chat.voiceOutputError}
-                infoNotice={chat.activeProviderNotice}
+                infoNotice={sttStatusNotice || chat.activeProviderNotice}
                 speakingMessageId={chat.speakingMessageId}
                 isSynthesizingVoice={chat.isSynthesizingVoice}
                 isPlayingVoice={chat.isPlayingVoice}

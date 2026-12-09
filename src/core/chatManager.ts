@@ -5,6 +5,7 @@ import {
 } from '../character/ExpressionController';
 import type { LipSyncMouthState } from '../lip-sync/LipSyncEngine';
 import type {
+  AIProviderId,
   AppearancePatch,
   AppearanceSettings,
   AppSettings,
@@ -18,8 +19,10 @@ import type {
   ScreenPerceptionContext,
   VisualSnapshot,
   VoiceName,
+  VoiceProviderId,
 } from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
+import { getVoiceMeta } from './voiceCatalog';
 import {
   archiveConversationSession,
   clearAllSavedSessions,
@@ -75,7 +78,11 @@ export interface UseChatManagerResult {
   dismissError: () => void;
   setListeningState: (isListening: boolean) => void;
   replayVoiceMessage: (message: ChatMessage) => Promise<void>;
-  previewVoice: (voiceName: VoiceName) => Promise<void>;
+  previewVoice: (
+    voiceName: VoiceName,
+    providerId?: VoiceProviderId,
+    forcePlay?: boolean
+  ) => Promise<void>;
   stopVoicePlayback: () => void;
   triggerTransitionAnimation: () => void;
 }
@@ -182,9 +189,14 @@ export function useChatManager(
 
   const voiceOutput = useVoiceOutput({
     providerId: settings.activeProvider,
+    voiceProvider: settings.voiceProvider,
+    autoFallbackEnabled: settings.autoFallbackEnabled,
+    localVoiceFallbackEnabled: settings.localVoiceFallbackEnabled,
+    avoidBrowserNarrator: settings.avoidBrowserNarrator,
     voiceName: settings.voiceName,
     voiceVolume: settings.voiceVolume,
     onSpeakingChange: handleVoiceSpeakingChange,
+    onProviderNotice: (notice) => setActiveProviderNotice(notice),
     onError: (msg) => setVoiceOutputError(msg),
   });
 
@@ -597,22 +609,31 @@ export function useChatManager(
   );
 
   const previewVoice = useCallback(
-    async (voice: VoiceName) => {
+    async (
+      voice: VoiceName,
+      overrideProviderId?: VoiceProviderId,
+      forcePlay = false
+    ) => {
       setVoiceOutputError(null);
       resetSleepTimer();
       const previewId = `voice-preview-${voice}`;
       if (
+        !forcePlay &&
         voiceOutput.speakingMessageId === previewId &&
         (voiceOutput.isPlaying || voiceOutput.isSynthesizing)
       ) {
         voiceOutput.stopSpeaking();
         return;
       }
+      const samplePhrase =
+        getVoiceMeta(voice)?.samplePhrase ??
+        'Oii! Eu sou a Mina. O que achou dessa minha voz para conversar com você?';
       await voiceOutput.speakMessage(
         previewId,
-        'Oii! Eu sou a Mina. O que achou dessa minha voz para conversar com você?',
+        samplePhrase,
         'smiling',
-        voice
+        voice,
+        overrideProviderId
       );
     },
     [resetSleepTimer, voiceOutput]

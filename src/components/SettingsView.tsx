@@ -1,6 +1,8 @@
+import { useState } from 'react';
 import {
   Check,
   Cpu,
+  Download,
   Gauge,
   Layers,
   Loader2,
@@ -14,6 +16,8 @@ import {
 } from 'lucide-react';
 import { RENDERER_CATALOG } from '../character/CharacterController';
 import { REGISTERED_PROVIDERS } from '../core/aiProviderClient';
+import { warmupLocalSpeechModels } from '../core/localVoiceEngine';
+import { VOICE_CATALOG } from '../core/voiceCatalog';
 import type { WakeWordStatus } from '../core/useWakeWord';
 import { PWAInstallSettingsCard } from './PWAInstallButton';
 import type {
@@ -22,77 +26,10 @@ import type {
   CharacterQuality,
   ProviderHealthStatus,
   RendererEngineId,
+  SttMode,
   VoiceName,
+  VoiceProviderId,
 } from '../types/mina';
-
-const VOICE_OPTIONS: Array<{
-  id: VoiceName;
-  label: string;
-  badge?: string;
-  description: string;
-}> = [
-  {
-    id: 'Leda',
-    label: 'Leda · Jovem e delicada',
-    badge: 'Jovem',
-    description: 'Timbre juvenil leve, doce e natural para conversas do dia a dia.',
-  },
-  {
-    id: 'Laomedeia',
-    label: 'Laomedeia · Jovem e animada',
-    badge: 'Jovem',
-    description: 'Voz jovem alegre, vibrante e espontânea com energia contagiante.',
-  },
-  {
-    id: 'Aoede',
-    label: 'Aoede · Jovem e fluida',
-    badge: 'Jovem',
-    description: 'Tom leve, arejado e descontraído com cadência natural.',
-  },
-  {
-    id: 'Despina',
-    label: 'Despina · Doce e suave',
-    badge: 'Jovem',
-    description: 'Voz jovem macia, gentil e acolhedora para momentos tranquilos.',
-  },
-  {
-    id: 'Achernar',
-    label: 'Achernar · Meiga e calma',
-    badge: 'Jovem',
-    description: 'Timbre delicado e próximo com entonação suave.',
-  },
-  {
-    id: 'Autonoe',
-    label: 'Autonoe · Brilhante e sorridente',
-    badge: 'Jovem',
-    description: 'Voz jovem clara e positiva com tom expressivo.',
-  },
-  {
-    id: 'Vindemiatrix',
-    label: 'Vindemiatrix · Terna e serena',
-    description: 'Tom feminino gentil, equilibrado e delicado.',
-  },
-  {
-    id: 'Sulafat',
-    label: 'Sulafat · Calorosa e amiga',
-    description: 'Voz jovem afetuosa e envolvente.',
-  },
-  {
-    id: 'Zephyr',
-    label: 'Zephyr · Expressiva',
-    description: 'Tom leve e arejado com entonação delicada.',
-  },
-  {
-    id: 'Kore',
-    label: 'Kore · Equilibrada',
-    description: 'Timbre claro e firme clássico.',
-  },
-  {
-    id: 'Puck',
-    label: 'Puck · Brincalhona',
-    description: 'Voz espontânea e cheia de ritmo.',
-  },
-];
 
 const QUALITY_OPTIONS: Array<{
   id: CharacterQuality;
@@ -124,7 +61,11 @@ interface SettingsViewProps {
   speakingMessageId?: string | null;
   isSynthesizingVoice?: boolean;
   isPlayingVoice?: boolean;
-  onPreviewVoice?: (voiceName: VoiceName) => Promise<void>;
+  onPreviewVoice?: (
+    voiceName: VoiceName,
+    providerId?: VoiceProviderId,
+    forcePlay?: boolean
+  ) => Promise<void>;
   onToggleWakeWord: () => void;
   onRefreshHealth: () => void;
   onResetCooldowns: () => void;
@@ -147,6 +88,33 @@ export function SettingsView({
   onUpdateSettings,
   onUpdateAppearance,
 }: SettingsViewProps) {
+  const [warmupStatus, setWarmupStatus] = useState<string | null>(null);
+  const [warmingLocal, setWarmingLocal] = useState(false);
+
+  const handleWarmupLocalModels = async () => {
+    if (warmingLocal) return;
+    setWarmingLocal(true);
+    setWarmupStatus('Preparando modelos locais no navegador...');
+    try {
+      await warmupLocalSpeechModels({
+        tts: true,
+        stt: true,
+        voiceName: settings.voiceName,
+        onStatus: (status) => setWarmupStatus(status),
+      });
+      setWarmupStatus(
+        'Modelos locais (Voz Neural + Whisper) prontos e salvos em cache!'
+      );
+    } catch (err) {
+      setWarmupStatus(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível baixar os modelos locais agora.'
+      );
+    } finally {
+      setWarmingLocal(false);
+    }
+  };
   const providerList =
     health?.providers && health.providers.length > 0
       ? health.providers
@@ -155,6 +123,7 @@ export function SettingsView({
           label: p.label,
           description: p.description,
           configured: p.id === 'gemini' || p.id === 'free-llm',
+          supportsTts: p.id === 'gemini',
           status: (p.id === 'gemini' || p.id === 'free-llm'
             ? 'ready'
             : 'unconfigured') as 'ready' | 'unconfigured' | 'cooldown',
@@ -565,8 +534,55 @@ export function SettingsView({
             <span className="text-[11px] text-[#E5DAFF]">Ativo</span>
           </div>
           <p className="text-xs leading-relaxed text-[#C4A7FF]/75">
-            Fale pelo microfone no chat usando transcrição via Gemini.
+            Por padrão, a Mina transcreve sua fala localmente com Whisper no navegador (0 requisições de API).
           </p>
+          <div className="space-y-1.5">
+            <span className="text-[11px] font-medium text-[#E5DAFF]">
+              Motor de transcrição (Ouvido)
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  {
+                    id: 'local-whisper',
+                    label: 'Whisper Local',
+                    hint: '0 req API',
+                  },
+                  {
+                    id: 'browser',
+                    label: 'Navegador',
+                    hint: 'Sem download',
+                  },
+                  {
+                    id: 'cloud',
+                    label: 'Nuvem',
+                    hint: 'Gemini',
+                  },
+                ] as Array<{ id: SttMode; label: string; hint: string }>
+              ).map((opt) => {
+                const selected = settings.sttMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ sttMode: opt.id })}
+                    className={`rounded-xl border px-2 py-2 text-left transition-colors ${
+                      selected
+                        ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/26 text-[#F5F0FF]'
+                        : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75 hover:border-[#C4A7FF]/35'
+                    }`}
+                  >
+                    <div className="text-[11px] font-medium leading-tight">
+                      {opt.label}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-[#F5A8D5]/85">
+                      {opt.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <button
             type="button"
             role="switch"
@@ -664,13 +680,139 @@ export function SettingsView({
             </p>
           </div>
 
-          <div className="mina-scroll grid max-h-[300px] gap-2 overflow-y-auto pr-1">
-            {VOICE_OPTIONS.map((voice) => {
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-[11px] font-medium text-[#E5DAFF]">
+                Provedor de voz (pode usar NVIDIA, Groq ou Google mesmo em outro chat)
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ voiceProvider: 'auto' })}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  settings.voiceProvider === 'auto'
+                    ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75 hover:border-[#C4A7FF]/35'
+                }`}
+              >
+                Automático (por voz)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const firstLocal = VOICE_CATALOG.find(
+                    (v) => v.provider === 'local'
+                  );
+                  const currentIsLocal =
+                    VOICE_CATALOG.find((v) => v.id === settings.voiceName)
+                      ?.provider === 'local';
+                  const nextVoice = currentIsLocal
+                    ? settings.voiceName
+                    : firstLocal?.id ?? 'local:F1';
+                  onUpdateSettings({
+                    voiceProvider: 'local',
+                    voiceName: nextVoice,
+                  });
+                  void onPreviewVoice?.(nextVoice, 'local', true);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  settings.voiceProvider === 'local'
+                    ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75 hover:border-[#C4A7FF]/35'
+                }`}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                  aria-hidden="true"
+                />
+                <span>Local Neural (0 req)</span>
+              </button>
+              {providerList
+                .filter(
+                  (p) =>
+                    p.id === 'gemini' ||
+                    p.id === 'nvidia' ||
+                    p.id === 'groq' ||
+                    p.supportsTts
+                )
+                .map((p) => {
+                  const selected = settings.voiceProvider === p.id;
+                  return (
+                    <button
+                      key={`tts-${p.id}`}
+                      type="button"
+                      onClick={() => {
+                        const firstForProvider = VOICE_CATALOG.find(
+                          (v) => v.provider === p.id
+                        );
+                        const currentBelongsToProvider =
+                          VOICE_CATALOG.find((v) => v.id === settings.voiceName)
+                            ?.provider === p.id;
+                        const nextVoice = currentBelongsToProvider
+                          ? settings.voiceName
+                          : firstForProvider?.id ?? settings.voiceName;
+                        onUpdateSettings({
+                          voiceProvider: p.id,
+                          voiceName: nextVoice,
+                        });
+                        if (firstForProvider) {
+                          void onPreviewVoice?.(nextVoice, p.id, true);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        selected
+                          ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-[#F5F0FF]'
+                          : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75 hover:border-[#C4A7FF]/35'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          p.supportsTts
+                            ? 'bg-emerald-400'
+                            : 'bg-[#C4A7FF]/35'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>{p.label}</span>
+                    </button>
+                  );
+                })}
+            </div>
+            <p className="text-[11px] text-[#C4A7FF]/65">
+              Ao clicar em qualquer voz abaixo, a Mina já fala uma frase de exemplo para você ouvir como fica.
+            </p>
+          </div>
+
+          <div className="mina-scroll grid max-h-[320px] gap-2 overflow-y-auto pr-1">
+            {VOICE_CATALOG.filter((voice) => {
+              const providerInfo =
+                voice.provider === 'local'
+                  ? undefined
+                  : providerList.find((p) => p.id === voice.provider);
+              if (
+                (voice.provider === 'free-llm' ||
+                  voice.provider === 'openrouter') &&
+                !providerInfo?.supportsTts
+              ) {
+                return false;
+              }
+              if (settings.voiceProvider !== 'auto') {
+                return voice.provider === settings.voiceProvider;
+              }
+              return true;
+            }).map((voice) => {
               const selected = settings.voiceName === voice.id;
               const isPreviewTarget =
                 speakingMessageId === `voice-preview-${voice.id}`;
               const isBusyPreview =
                 isPreviewTarget && (isSynthesizingVoice || isPlayingVoice);
+              const providerInfo =
+                voice.provider === 'local'
+                  ? undefined
+                  : providerList.find((p) => p.id === voice.provider);
+              const isProviderConnected =
+                voice.provider === 'local' || Boolean(providerInfo?.supportsTts);
 
               return (
                 <div
@@ -683,16 +825,36 @@ export function SettingsView({
                 >
                   <button
                     type="button"
-                    onClick={() => onUpdateSettings({ voiceName: voice.id })}
+                    onClick={() => {
+                      onUpdateSettings({
+                        voiceName: voice.id,
+                        ...(settings.voiceProvider !== 'auto' &&
+                        settings.voiceProvider !== voice.provider
+                          ? { voiceProvider: 'auto' }
+                          : {}),
+                      });
+                      void onPreviewVoice?.(voice.id, voice.provider, true);
+                    }}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <div className="flex items-center gap-2 text-xs font-medium text-[#F5F0FF]">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#F5F0FF]">
                       <span className="truncate">{voice.label}</span>
                       {voice.badge && (
                         <span className="shrink-0 rounded bg-[#F5A8D5]/18 px-1.5 py-0.5 text-[10px] font-medium text-[#F5A8D5]">
                           {voice.badge}
                         </span>
                       )}
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                          isProviderConnected
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-[#C4A7FF]/10 text-[#C4A7FF]/65'
+                        }`}
+                      >
+                        {isProviderConnected
+                          ? voice.providerLabel
+                          : `${voice.providerLabel} (fallback)`}
+                      </span>
                       {selected && (
                         <Check
                           className="h-3.5 w-3.5 shrink-0 text-[#F5A8D5]"
@@ -708,7 +870,9 @@ export function SettingsView({
                   {onPreviewVoice && (
                     <button
                       type="button"
-                      onClick={() => void onPreviewVoice(voice.id)}
+                      onClick={() =>
+                        void onPreviewVoice(voice.id, voice.provider, false)
+                      }
                       aria-label={
                         isBusyPreview
                           ? `Parar prévia de ${voice.id}`
@@ -742,6 +906,70 @@ export function SettingsView({
                 </div>
               );
             })}
+          </div>
+
+          <div className="space-y-2 border-t border-[#C4A7FF]/12 pt-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.localVoiceFallbackEnabled}
+              onClick={() =>
+                onUpdateSettings({
+                  localVoiceFallbackEnabled: !settings.localVoiceFallbackEnabled,
+                })
+              }
+              className={`w-full rounded-xl border px-3.5 py-2 text-left text-xs font-medium transition-colors ${
+                settings.localVoiceFallbackEnabled
+                  ? 'border-[#F5A8D5]/45 bg-[#8B5CF6]/22 text-[#F5F0FF]'
+                  : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75'
+              }`}
+            >
+              {settings.localVoiceFallbackEnabled
+                ? 'Usar voz neural local como reserva se a nuvem falhar (0 req)'
+                : 'Reserva de voz neural local desativada'}
+            </button>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.avoidBrowserNarrator}
+              onClick={() =>
+                onUpdateSettings({
+                  avoidBrowserNarrator: !settings.avoidBrowserNarrator,
+                })
+              }
+              className={`w-full rounded-xl border px-3.5 py-2 text-left text-xs font-medium transition-colors ${
+                settings.avoidBrowserNarrator
+                  ? 'border-[#F5A8D5]/45 bg-[#8B5CF6]/22 text-[#F5F0FF]'
+                  : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75'
+              }`}
+            >
+              {settings.avoidBrowserNarrator
+                ? 'Bloqueando voz robótica do narrador Google do navegador'
+                : 'Permitindo narrador padrão do navegador em último caso'}
+            </button>
+
+            <button
+              type="button"
+              disabled={warmingLocal}
+              onClick={() => void handleWarmupLocalModels()}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-[#C4A7FF]/22 bg-[#160E2E]/85 px-3.5 py-2 text-xs font-medium text-[#E5DAFF] transition-colors hover:border-[#F5A8D5]/45 hover:text-white disabled:opacity-60"
+            >
+              {warmingLocal ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {warmingLocal
+                  ? 'Baixando modelos locais...'
+                  : 'Pré-carregar modelos locais (Voz Neural + Whisper)'}
+              </span>
+            </button>
+
+            {warmupStatus && (
+              <p className="text-[11px] text-[#F5A8D5]/90">{warmupStatus}</p>
+            )}
           </div>
         </div>
       </section>

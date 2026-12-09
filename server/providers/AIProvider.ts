@@ -63,6 +63,7 @@ export interface AIProvider {
   readonly id: AIProviderId;
   readonly displayName: string;
   isConfigured(): boolean;
+  isTtsConfigured?(): boolean;
   generateReply(input: ProviderGenerateInput): Promise<ProviderGenerateResult>;
   streamReply(
     input: ProviderGenerateInput,
