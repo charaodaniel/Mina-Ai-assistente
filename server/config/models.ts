@@ -11,7 +11,19 @@ export const TRANSCRIBE_GEMINI_MODEL =
 export const TTS_GEMINI_MODEL =
   process.env.GEMINI_TTS_MODEL_ID?.trim() || 'gemini-3.8-flash-lite-tts';
 
-export const AVAILABLE_VOICE_NAMES = ['Kore', 'Zephyr', 'Puck'] as const;
+export const AVAILABLE_VOICE_NAMES = [
+  'Leda',
+  'Laomedeia',
+  'Aoede',
+  'Despina',
+  'Achernar',
+  'Autonoe',
+  'Vindemiatrix',
+  'Sulafat',
+  'Zephyr',
+  'Kore',
+  'Puck',
+] as const;
 export type SupportedVoiceName = (typeof AVAILABLE_VOICE_NAMES)[number];
 
 export function resolveVoiceName(requested?: string): SupportedVoiceName {
@@ -21,7 +33,7 @@ export function resolveVoiceName(requested?: string): SupportedVoiceName {
   ) {
     return requested as SupportedVoiceName;
   }
-  return 'Kore';
+  return 'Leda';
 }
 
 export const AVAILABLE_GEMINI_MODELS: ProviderModelOption[] = [

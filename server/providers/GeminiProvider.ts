@@ -45,31 +45,45 @@ export class ProviderRequestError extends Error {
 const MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 450;
 
+const VOICE_PERSONA_STYLES: Record<string, string> = {
+  Leda: 'Youthful, light, sweet-voiced 19-year-old Brazilian woman with bright natural cadence.',
+  Laomedeia: 'Lively, upbeat, cheerful 19-year-old Brazilian woman with sparkling youthful energy.',
+  Aoede: 'Breezy, relaxed, expressive young Brazilian woman in her early twenties.',
+  Despina: 'Soft, smooth, gentle young Brazilian woman with a sweet and calming tone.',
+  Achernar: 'Delicate, tender, soft-spoken young Brazilian woman with warm closeness.',
+  Autonoe: 'Bright, smiling, clear young Brazilian woman with optimistic intonation.',
+  Vindemiatrix: 'Gentle, serene, thoughtful young Brazilian woman with delicate delivery.',
+  Sulafat: 'Warm, friendly, affectionate young Brazilian woman speaking naturally.',
+  Zephyr: 'Light, airy, youthful Brazilian woman with expressive inflection.',
+  Kore: 'Clear, balanced young Brazilian woman speaking smoothly.',
+  Puck: 'Playful, spontaneous, energetic young person speaking Brazilian Portuguese.',
+};
+
 const EXPRESSION_VOCAL_STYLES: Record<ExpressionId, string> = {
   normal:
-    'Warm, natural, friendly young adult woman speaking Brazilian Portuguese clearly.',
+    'Warm, natural, friendly youthful tone speaking Brazilian Portuguese smoothly and casually.',
   happy:
-    'Bright, cheerful, enthusiastic young adult woman smiling warmly while speaking Brazilian Portuguese.',
+    'Bright, cheerful, genuinely happy youthful smile in the voice speaking Brazilian Portuguese.',
   excited:
-    'Vibrant, upbeat, genuinely excited and sparkling young adult woman speaking Brazilian Portuguese.',
+    'Vibrant, bubbly, genuinely excited and sparkling youthful voice speaking Brazilian Portuguese.',
   smiling:
-    'Gentle, affectionate, welcoming young adult woman with a soft smile speaking Brazilian Portuguese.',
+    'Gentle, affectionate, welcoming youthful voice with a soft smile speaking Brazilian Portuguese.',
   curious:
-    'Inquisitive, attentive, lively young adult woman speaking Brazilian Portuguese with curious intonation.',
+    'Inquisitive, attentive, lively youthful voice speaking Brazilian Portuguese with curious inflection.',
   surprised:
-    'Expressive, genuinely surprised and animated young adult woman speaking Brazilian Portuguese.',
+    'Expressive, genuinely surprised and animated youthful voice speaking Brazilian Portuguese.',
   shy:
-    'Soft-spoken, bashful, sweet and slightly shy young adult woman speaking Brazilian Portuguese.',
+    'Soft-spoken, bashful, sweet and slightly shy youthful voice speaking Brazilian Portuguese.',
   thoughtful:
-    'Calm, reflective, poised young adult woman speaking Brazilian Portuguese thoughtfully.',
+    'Calm, reflective, gentle youthful voice speaking Brazilian Portuguese thoughtfully.',
   sleepy:
-    'Soft, relaxed, drowsy late-night gentle young adult woman speaking Brazilian Portuguese slowly.',
+    'Soft, relaxed, cozy late-night gentle youthful voice speaking Brazilian Portuguese slowly.',
   sad:
-    'Empathetic, tender, slightly melancholic and comforting young adult woman speaking Brazilian Portuguese.',
+    'Empathetic, tender, slightly melancholic and comforting youthful voice speaking Brazilian Portuguese.',
   angry:
-    'Slightly annoyed, pouting or firm young adult woman speaking Brazilian Portuguese candidly while staying respectful.',
+    'Slightly pouting, candid yet sweet youthful voice speaking Brazilian Portuguese.',
   affectionate:
-    'Very tender, caring, fond and reassuring young adult woman speaking Brazilian Portuguese warmly.',
+    'Very tender, caring, fond and reassuring youthful voice speaking Brazilian Portuguese warmly.',
 };
 
 function sleep(ms: number): Promise<void> {
@@ -519,7 +533,9 @@ export class GeminiProvider implements AIProvider {
         ? input.expression
         : 'smiling';
     const voiceName = resolveVoiceName(input.voiceName);
-    const vocalStyle = EXPRESSION_VOCAL_STYLES[expression];
+    const voicePersona =
+      VOICE_PERSONA_STYLES[voiceName] ?? VOICE_PERSONA_STYLES.Leda;
+    const vocalStyle = `${voicePersona} ${EXPRESSION_VOCAL_STYLES[expression]}`;
 
     let lastError: ProviderRequestError | null = null;
 

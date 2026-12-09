@@ -555,6 +555,10 @@ export default function App() {
                       appearance={appearance}
                       health={health}
                       wakeWordStatus={wakeWord.wakeStatus}
+                      speakingMessageId={chat.speakingMessageId}
+                      isSynthesizingVoice={chat.isSynthesizingVoice}
+                      isPlayingVoice={chat.isPlayingVoice}
+                      onPreviewVoice={chat.previewVoice}
                       onToggleWakeWord={handleToggleWakeWord}
                       onRefreshHealth={refreshHealth}
                       onResetCooldowns={handleResetCooldowns}

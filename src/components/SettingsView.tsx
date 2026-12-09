@@ -3,10 +3,13 @@ import {
   Cpu,
   Gauge,
   Layers,
+  Loader2,
   Mic,
   Monitor,
+  Play,
   RefreshCw,
   ShieldCheck,
+  Square,
   Volume2,
 } from 'lucide-react';
 import { RENDERER_CATALOG } from '../character/CharacterController';
@@ -25,22 +28,69 @@ import type {
 const VOICE_OPTIONS: Array<{
   id: VoiceName;
   label: string;
+  badge?: string;
   description: string;
 }> = [
   {
-    id: 'Kore',
-    label: 'Kore (Acolhedora)',
-    description: 'Timbre doce, suave e equilibrado para o dia a dia.',
+    id: 'Leda',
+    label: 'Leda · Jovem e delicada',
+    badge: 'Jovem',
+    description: 'Timbre juvenil leve, doce e natural para conversas do dia a dia.',
+  },
+  {
+    id: 'Laomedeia',
+    label: 'Laomedeia · Jovem e animada',
+    badge: 'Jovem',
+    description: 'Voz jovem alegre, vibrante e espontânea com energia contagiante.',
+  },
+  {
+    id: 'Aoede',
+    label: 'Aoede · Jovem e fluida',
+    badge: 'Jovem',
+    description: 'Tom leve, arejado e descontraído com cadência natural.',
+  },
+  {
+    id: 'Despina',
+    label: 'Despina · Doce e suave',
+    badge: 'Jovem',
+    description: 'Voz jovem macia, gentil e acolhedora para momentos tranquilos.',
+  },
+  {
+    id: 'Achernar',
+    label: 'Achernar · Meiga e calma',
+    badge: 'Jovem',
+    description: 'Timbre delicado e próximo com entonação suave.',
+  },
+  {
+    id: 'Autonoe',
+    label: 'Autonoe · Brilhante e sorridente',
+    badge: 'Jovem',
+    description: 'Voz jovem clara e positiva com tom expressivo.',
+  },
+  {
+    id: 'Vindemiatrix',
+    label: 'Vindemiatrix · Terna e serena',
+    description: 'Tom feminino gentil, equilibrado e delicado.',
+  },
+  {
+    id: 'Sulafat',
+    label: 'Sulafat · Calorosa e amiga',
+    description: 'Voz jovem afetuosa e envolvente.',
   },
   {
     id: 'Zephyr',
-    label: 'Zephyr (Expressiva)',
+    label: 'Zephyr · Expressiva',
     description: 'Tom leve e arejado com entonação delicada.',
   },
   {
+    id: 'Kore',
+    label: 'Kore · Equilibrada',
+    description: 'Timbre claro e firme clássico.',
+  },
+  {
     id: 'Puck',
-    label: 'Puck (Animada)',
-    description: 'Voz espontânea e cheia de energia.',
+    label: 'Puck · Brincalhona',
+    description: 'Voz espontânea e cheia de ritmo.',
   },
 ];
 
@@ -71,6 +121,10 @@ interface SettingsViewProps {
   appearance: AppearanceSettings;
   health: ProviderHealthStatus | null;
   wakeWordStatus: WakeWordStatus;
+  speakingMessageId?: string | null;
+  isSynthesizingVoice?: boolean;
+  isPlayingVoice?: boolean;
+  onPreviewVoice?: (voiceName: VoiceName) => Promise<void>;
   onToggleWakeWord: () => void;
   onRefreshHealth: () => void;
   onResetCooldowns: () => void;
@@ -83,6 +137,10 @@ export function SettingsView({
   appearance,
   health,
   wakeWordStatus,
+  speakingMessageId,
+  isSynthesizingVoice = false,
+  isPlayingVoice = false,
+  onPreviewVoice,
   onToggleWakeWord,
   onRefreshHealth,
   onResetCooldowns,
@@ -606,30 +664,82 @@ export function SettingsView({
             </p>
           </div>
 
-          <div className="grid gap-2">
+          <div className="mina-scroll grid max-h-[300px] gap-2 overflow-y-auto pr-1">
             {VOICE_OPTIONS.map((voice) => {
               const selected = settings.voiceName === voice.id;
+              const isPreviewTarget =
+                speakingMessageId === `voice-preview-${voice.id}`;
+              const isBusyPreview =
+                isPreviewTarget && (isSynthesizingVoice || isPlayingVoice);
+
               return (
-                <button
+                <div
                   key={voice.id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ voiceName: voice.id })}
-                  className={`rounded-xl border px-3 py-2 text-left transition-colors ${
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 transition-colors ${
                     selected
                       ? 'border-[#F5A8D5]/50 bg-[#8B5CF6]/22'
                       : 'border-[#C4A7FF]/12 bg-[#0D091D]/65 hover:border-[#C4A7FF]/30'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#F5F0FF]">
-                    <span>{voice.label}</span>
-                    {selected && (
-                      <Check
-                        className="h-3.5 w-3.5 text-[#F5A8D5]"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ voiceName: voice.id })}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-medium text-[#F5F0FF]">
+                      <span className="truncate">{voice.label}</span>
+                      {voice.badge && (
+                        <span className="shrink-0 rounded bg-[#F5A8D5]/18 px-1.5 py-0.5 text-[10px] font-medium text-[#F5A8D5]">
+                          {voice.badge}
+                        </span>
+                      )}
+                      {selected && (
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0 text-[#F5A8D5]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[#C4A7FF]/70 line-clamp-1">
+                      {voice.description}
+                    </p>
+                  </button>
+
+                  {onPreviewVoice && (
+                    <button
+                      type="button"
+                      onClick={() => void onPreviewVoice(voice.id)}
+                      aria-label={
+                        isBusyPreview
+                          ? `Parar prévia de ${voice.id}`
+                          : `Ouvir voz ${voice.id}`
+                      }
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                        isBusyPreview
+                          ? 'border-[#F5A8D5]/55 bg-[#F5A8D5]/20 text-[#F5F0FF]'
+                          : 'border-[#C4A7FF]/22 bg-[#160E2E]/80 text-[#E5DAFF] hover:border-[#F5A8D5]/45 hover:text-white'
+                      }`}
+                    >
+                      {isPreviewTarget && isSynthesizingVoice ? (
+                        <Loader2
+                          className="h-3 w-3 animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : isBusyPreview ? (
+                        <Square className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <Play className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isPreviewTarget && isSynthesizingVoice
+                          ? 'Gerando'
+                          : isBusyPreview
+                            ? 'Parar'
+                            : 'Ouvir'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>

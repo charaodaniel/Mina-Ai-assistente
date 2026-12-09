@@ -137,7 +137,18 @@ export interface AppearanceSettings {
   expressionOverride: ExpressionId | 'auto';
 }
 
-export type VoiceName = 'Kore' | 'Zephyr' | 'Puck';
+export type VoiceName =
+  | 'Leda'
+  | 'Laomedeia'
+  | 'Aoede'
+  | 'Despina'
+  | 'Achernar'
+  | 'Autonoe'
+  | 'Vindemiatrix'
+  | 'Sulafat'
+  | 'Zephyr'
+  | 'Kore'
+  | 'Puck';
 
 export interface AppSettings {
   activeCharacterId: CharacterId;

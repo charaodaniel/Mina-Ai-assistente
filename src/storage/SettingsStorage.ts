@@ -2,6 +2,7 @@ import type {
   AppSettings,
   CharacterQuality,
   PersonalityConfig,
+  VoiceName,
 } from '../types/mina';
 
 const SETTINGS_STORAGE_KEYS = {
@@ -25,6 +26,20 @@ export const DEFAULT_PERSONALITY: PersonalityConfig = {
   customInstructions: '',
 };
 
+const VALID_VOICE_NAMES = new Set<VoiceName>([
+  'Leda',
+  'Laomedeia',
+  'Aoede',
+  'Despina',
+  'Achernar',
+  'Autonoe',
+  'Vindemiatrix',
+  'Sulafat',
+  'Zephyr',
+  'Kore',
+  'Puck',
+]);
+
 export const DEFAULT_RUNTIME_SETTINGS: AppSettings = {
   activeCharacterId: 'mina',
   activeProvider: 'gemini',
@@ -34,7 +49,7 @@ export const DEFAULT_RUNTIME_SETTINGS: AppSettings = {
   autoSendVoice: true,
   wakeWordEnabled: true,
   voiceReplyEnabled: true,
-  voiceName: 'Kore',
+  voiceName: 'Leda',
   voiceVolume: 0.9,
   memoryEnabled: true,
   persistenceEnabled: true,
@@ -144,10 +159,9 @@ export function loadStoredSettings(): AppSettings {
           ? parsed.voiceReplyEnabled
           : DEFAULT_RUNTIME_SETTINGS.voiceReplyEnabled,
       voiceName:
-        parsed.voiceName === 'Kore' ||
-        parsed.voiceName === 'Zephyr' ||
-        parsed.voiceName === 'Puck'
-          ? parsed.voiceName
+        typeof parsed.voiceName === 'string' &&
+        VALID_VOICE_NAMES.has(parsed.voiceName as VoiceName)
+          ? (parsed.voiceName as VoiceName)
           : DEFAULT_RUNTIME_SETTINGS.voiceName,
       voiceVolume,
       memoryEnabled:

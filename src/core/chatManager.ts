@@ -17,6 +17,7 @@ import type {
   SavedConversationSession,
   ScreenPerceptionContext,
   VisualSnapshot,
+  VoiceName,
 } from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
 import {
@@ -74,6 +75,7 @@ export interface UseChatManagerResult {
   dismissError: () => void;
   setListeningState: (isListening: boolean) => void;
   replayVoiceMessage: (message: ChatMessage) => Promise<void>;
+  previewVoice: (voiceName: VoiceName) => Promise<void>;
   stopVoicePlayback: () => void;
   triggerTransitionAnimation: () => void;
 }
@@ -594,6 +596,28 @@ export function useChatManager(
     [autoExpression, resetSleepTimer, updateExpressionResolution, voiceOutput]
   );
 
+  const previewVoice = useCallback(
+    async (voice: VoiceName) => {
+      setVoiceOutputError(null);
+      resetSleepTimer();
+      const previewId = `voice-preview-${voice}`;
+      if (
+        voiceOutput.speakingMessageId === previewId &&
+        (voiceOutput.isPlaying || voiceOutput.isSynthesizing)
+      ) {
+        voiceOutput.stopSpeaking();
+        return;
+      }
+      await voiceOutput.speakMessage(
+        previewId,
+        'Oii! Eu sou a Mina. O que achou dessa minha voz para conversar com você?',
+        'smiling',
+        voice
+      );
+    },
+    [resetSleepTimer, voiceOutput]
+  );
+
   const retryLastMessage = useCallback(async () => {
     const lastText = lastUserTextRef.current;
     if (!lastText) return;
@@ -720,6 +744,7 @@ export function useChatManager(
     dismissError,
     setListeningState,
     replayVoiceMessage,
+    previewVoice,
     stopVoicePlayback: voiceOutput.stopSpeaking,
     triggerTransitionAnimation,
   };
