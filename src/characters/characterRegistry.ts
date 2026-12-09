@@ -40,7 +40,13 @@ export const MINA_CHARACTER_PROFILE: CharacterProfile = {
   behavioralInstructions:
     'Manter consistência emocional, lembrar fatos autorizados pelo usuário e reagir naturalmente às mensagens com expressões condizentes.',
   defaultVoice: 'Kore',
-  supportedOutfits: ['delicate', 'futuristic', 'delicate-concept', 'led-matrix'],
+  supportedOutfits: [
+    'delicate',
+    'delicate-full',
+    'futuristic',
+    'futuristic-combat',
+    'led-matrix',
+  ],
   supportedExpressions: [
     'normal',
     'happy',

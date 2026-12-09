@@ -1,12 +1,48 @@
-import { pipeline, env, type TextToAudioPipeline } from '@huggingface/transformers';
-
-env.allowLocalModels = false;
+const TRANSFORMERS_CDN =
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/+esm';
 
 const MODEL_ID = 'onnx-community/Supertonic-TTS-2-ONNX';
 const VOICE_BASE_URL =
   'https://huggingface.co/onnx-community/Supertonic-TTS-2-ONNX/resolve/main/voices';
 
-let ttsPromise: Promise<TextToAudioPipeline> | null = null;
+interface TextToAudioOutput {
+  audio: Float32Array | Float32Array[];
+  sampling_rate?: number;
+}
+
+type TextToAudioSynthesizer = (
+  text: string,
+  options?: Record<string, unknown>
+) => Promise<TextToAudioOutput>;
+
+interface TransformersTtsModule {
+  pipeline: (
+    task: string,
+    model: string,
+    options?: Record<string, unknown>
+  ) => Promise<TextToAudioSynthesizer>;
+  env: {
+    allowLocalModels: boolean;
+    [key: string]: unknown;
+  };
+}
+
+let transformersModulePromise: Promise<TransformersTtsModule> | null = null;
+
+async function getTransformers(): Promise<TransformersTtsModule> {
+  if (!transformersModulePromise) {
+    transformersModulePromise = (async () => {
+      const mod = (await import(/* @vite-ignore */ TRANSFORMERS_CDN)) as TransformersTtsModule;
+      if (mod?.env) {
+        mod.env.allowLocalModels = false;
+      }
+      return mod;
+    })();
+  }
+  return transformersModulePromise;
+}
+
+let ttsPromise: Promise<TextToAudioSynthesizer> | null = null;
 let loadedDevice: 'webgpu' | 'wasm' = 'wasm';
 const voiceEmbeddingCache = new Map<string, Float32Array>();
 
@@ -44,9 +80,10 @@ function formatProgressMessage(info: Record<string, unknown>): number | null {
   return null;
 }
 
-async function getSynthesizer(requestId: number): Promise<TextToAudioPipeline> {
+async function getSynthesizer(requestId: number): Promise<TextToAudioSynthesizer> {
   if (!ttsPromise) {
     ttsPromise = (async () => {
+      const { pipeline } = await getTransformers();
       const preferred = await detectPreferredDevice();
       const emitProgress = (info: Record<string, unknown>) => {
         const percent = formatProgressMessage(info);
@@ -63,14 +100,14 @@ async function getSynthesizer(requestId: number): Promise<TextToAudioPipeline> {
         return (await pipeline('text-to-speech', MODEL_ID, {
           device: preferred,
           progress_callback: emitProgress as unknown as (data: unknown) => void,
-        })) as TextToAudioPipeline;
+        })) as TextToAudioSynthesizer;
       } catch (err) {
         if (preferred === 'webgpu') {
           loadedDevice = 'wasm';
           return (await pipeline('text-to-speech', MODEL_ID, {
             device: 'wasm',
             progress_callback: emitProgress as unknown as (data: unknown) => void,
-          })) as TextToAudioPipeline;
+          })) as TextToAudioSynthesizer;
         }
         throw err;
       }

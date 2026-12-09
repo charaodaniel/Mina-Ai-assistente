@@ -36,7 +36,9 @@ export function AppearanceView({
   onAskMinaPickLook,
   onAskMinaCommentLook,
 }: AppearanceViewProps) {
-  const outfits = Object.values(OUTFIT_CATALOG);
+  const outfits = Object.values(OUTFIT_CATALOG).filter(
+    (o) => o.id !== 'delicate-concept'
+  );
   const compatibleVariations = wardrobeController.getCompatibleVariations(
     appearance.outfitId
   );

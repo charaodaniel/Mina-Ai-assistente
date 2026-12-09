@@ -38,7 +38,9 @@ export const OUTFIT_VARIATIONS: OutfitVariationMeta[] = [
     description: 'Configuração visual aprovada completa da aparência atual.',
     compatibleAppearances: [
       'delicate',
+      'delicate-full',
       'futuristic',
+      'futuristic-combat',
       'delicate-concept',
       'led-matrix',
     ],
@@ -47,13 +49,13 @@ export const OUTFIT_VARIATIONS: OutfitVariationMeta[] = [
     id: 'relaxed',
     label: 'Leve de quarto',
     description: 'Adaptação suave para momentos casuais e descanso no ambiente.',
-    compatibleAppearances: ['delicate', 'delicate-concept'],
+    compatibleAppearances: ['delicate', 'delicate-full', 'delicate-concept'],
   },
   {
     id: 'stage',
     label: 'Modo holográfico',
     description: 'Realce de contraste para o visual tecnológico e visor LED.',
-    compatibleAppearances: ['futuristic', 'led-matrix'],
+    compatibleAppearances: ['futuristic', 'futuristic-combat', 'led-matrix'],
   },
 ];
 
@@ -62,19 +64,31 @@ export const ACCESSORY_CATALOG: AccessoryMeta[] = [
     id: 'x-clips',
     label: 'Presilhas em X',
     description: 'Marca registrada clássica na franja da Mina.',
-    compatibleAppearances: ['delicate', 'futuristic', 'delicate-concept'],
+    compatibleAppearances: [
+      'delicate',
+      'delicate-full',
+      'futuristic',
+      'futuristic-combat',
+      'delicate-concept',
+    ],
   },
   {
     id: 'cherry-blossom',
     label: 'Flor de cerejeira',
     description: 'Detalhe floral rosa característico com pingente delicado.',
-    compatibleAppearances: ['delicate', 'futuristic', 'delicate-concept'],
+    compatibleAppearances: [
+      'delicate',
+      'delicate-full',
+      'futuristic',
+      'futuristic-combat',
+      'delicate-concept',
+    ],
   },
   {
     id: 'holo-ribbon',
     label: 'Laço luminoso',
     description: 'Realce sutil lilás compatível com estética futurista ou LED.',
-    compatibleAppearances: ['futuristic', 'led-matrix'],
+    compatibleAppearances: ['futuristic', 'futuristic-combat', 'led-matrix'],
   },
 ];
 
@@ -139,8 +153,10 @@ export class WardrobeController {
     next: AppearanceSettings,
     prev?: AppearanceSettings
   ): AppearanceSettings {
-    const validAppearance = OUTFIT_CATALOG[next.outfitId]
-      ? next.outfitId
+    const candidateAppearance =
+      next.outfitId === 'delicate-concept' ? 'delicate-full' : next.outfitId;
+    const validAppearance = OUTFIT_CATALOG[candidateAppearance]
+      ? candidateAppearance
       : 'delicate';
 
     const compatibleVariations = this.getCompatibleVariations(validAppearance);

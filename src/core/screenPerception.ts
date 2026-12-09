@@ -222,10 +222,10 @@ export function markDailyLookPickedToday(): void {
 
 const DAILY_LOOK_PRESETS: Array<AppearancePatch> = [
   { outfitId: 'delicate', skinId: 'base', outfitVariationId: 'default' },
+  { outfitId: 'delicate-full', skinId: 'sakura-night', outfitVariationId: 'default' },
   { outfitId: 'futuristic', skinId: 'cyber-violet', outfitVariationId: 'stage' },
-  { outfitId: 'delicate-concept', skinId: 'sakura-night', outfitVariationId: 'relaxed' },
+  { outfitId: 'futuristic-combat', skinId: 'cyber-violet', outfitVariationId: 'stage' },
   { outfitId: 'delicate', skinId: 'sakura-night', outfitVariationId: 'relaxed' },
-  { outfitId: 'futuristic', skinId: 'base', outfitVariationId: 'default' },
   { outfitId: 'led-matrix', skinId: 'cyber-violet', outfitVariationId: 'stage' },
 ];
 

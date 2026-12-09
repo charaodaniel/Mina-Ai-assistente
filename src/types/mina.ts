@@ -4,8 +4,10 @@ export type CharacterId = 'mina';
 
 export type OutfitId =
   | 'delicate'
+  | 'delicate-full'
   | 'delicate-concept'
   | 'futuristic'
+  | 'futuristic-combat'
   | 'led-matrix';
 
 export type OutfitVariationId = 'default' | 'relaxed' | 'stage';

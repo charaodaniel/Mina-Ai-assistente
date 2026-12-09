@@ -1,14 +1,45 @@
-import {
-  pipeline,
-  env,
-  type AutomaticSpeechRecognitionPipeline,
-} from '@huggingface/transformers';
-
-env.allowLocalModels = false;
+const TRANSFORMERS_CDN =
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/+esm';
 
 const MODEL_ID = 'Xenova/whisper-tiny';
 
-let sttPromise: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
+interface AsrOutputItem {
+  text?: string;
+}
+
+type AsrTranscriber = (
+  audio: Float32Array,
+  options?: Record<string, unknown>
+) => Promise<AsrOutputItem | AsrOutputItem[]>;
+
+interface TransformersAsrModule {
+  pipeline: (
+    task: string,
+    model: string,
+    options?: Record<string, unknown>
+  ) => Promise<AsrTranscriber>;
+  env: {
+    allowLocalModels: boolean;
+    [key: string]: unknown;
+  };
+}
+
+let transformersModulePromise: Promise<TransformersAsrModule> | null = null;
+
+async function getTransformers(): Promise<TransformersAsrModule> {
+  if (!transformersModulePromise) {
+    transformersModulePromise = (async () => {
+      const mod = (await import(/* @vite-ignore */ TRANSFORMERS_CDN)) as TransformersAsrModule;
+      if (mod?.env) {
+        mod.env.allowLocalModels = false;
+      }
+      return mod;
+    })();
+  }
+  return transformersModulePromise;
+}
+
+let sttPromise: Promise<AsrTranscriber> | null = null;
 let loadedDevice: 'webgpu' | 'wasm' = 'wasm';
 
 function formatProgressMessage(info: Record<string, unknown>): number | null {
@@ -30,9 +61,10 @@ function formatProgressMessage(info: Record<string, unknown>): number | null {
 
 async function getTranscriber(
   requestId: number
-): Promise<AutomaticSpeechRecognitionPipeline> {
+): Promise<AsrTranscriber> {
   if (!sttPromise) {
     sttPromise = (async () => {
+      const { pipeline } = await getTransformers();
       const emitProgress = (info: Record<string, unknown>) => {
         const percent = formatProgressMessage(info);
         self.postMessage({
@@ -48,7 +80,7 @@ async function getTranscriber(
         dtype: 'q8',
         device: 'wasm',
         progress_callback: emitProgress as unknown as (data: unknown) => void,
-      })) as AutomaticSpeechRecognitionPipeline;
+      })) as AsrTranscriber;
     })();
   }
 

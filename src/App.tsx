@@ -261,8 +261,9 @@ export default function App() {
   const handleToggleOutfit = () => {
     const order: OutfitId[] = [
       'delicate',
+      'delicate-full',
       'futuristic',
-      'delicate-concept',
+      'futuristic-combat',
       'led-matrix',
     ];
     const currentIndex = order.indexOf(appearance.outfitId);
