@@ -1,9 +1,12 @@
 import type {
   AIProviderId,
+  AlertCommand,
   AppearancePatch,
   ExpressionId,
+  GroundingSource,
   ProviderHealthStatus,
   ProviderStatusInfo,
+  SettingsCommand,
 } from '../../src/types/mina.ts';
 import {
   AVAILABLE_GEMINI_MODELS,
@@ -20,6 +23,8 @@ import type {
   ProviderGenerateResult,
   ProviderSynthesizeInput,
   ProviderSynthesizeResult,
+  ProviderTranscribeInput,
+  ProviderTranscribeResult,
 } from './AIProvider.ts';
 import { GeminiProvider, ProviderRequestError } from './GeminiProvider.ts';
 import {
@@ -87,6 +92,12 @@ export interface FailoverSpeechResult {
   usedProviderLabel: string;
   fallbackFrom?: AIProviderId;
   fallbackNotice?: string;
+}
+
+export interface FailoverTranscribeResult {
+  result: ProviderTranscribeResult;
+  usedProvider: AIProviderId;
+  usedProviderLabel: string;
 }
 
 export class ProviderManager {
@@ -315,6 +326,12 @@ export class ProviderManager {
       onDelta: (chunkText: string) => void;
       onSentiment?: (expression: ExpressionId) => void;
       onAppearance?: (patch: AppearancePatch) => void;
+      onAlert?: (alertCommand: AlertCommand) => void;
+      onSettings?: (settingsCommand: SettingsCommand) => void;
+      onGrounding?: (info: {
+        groundingSources: GroundingSource[];
+        searchQueries?: string[];
+      }) => void;
     }
   ): Promise<FailoverExecutionResult> {
     const candidates = this.buildCandidateChain(requestedId, autoFallback);
@@ -374,6 +391,18 @@ export class ProviderManager {
           (patch) => {
             ensureAnnounced();
             callbacks.onAppearance?.(patch);
+          },
+          (alertCmd) => {
+            ensureAnnounced();
+            callbacks.onAlert?.(alertCmd);
+          },
+          (settingsCmd) => {
+            ensureAnnounced();
+            callbacks.onSettings?.(settingsCmd);
+          },
+          (groundingInfo) => {
+            ensureAnnounced();
+            callbacks.onGrounding?.(groundingInfo);
           }
         );
 
@@ -457,6 +486,9 @@ export class ProviderManager {
     addIfEligible(inferred);
 
     const others = FAILOVER_ORDER.filter((id) => !seen.has(id)).filter((id) => {
+      if (id === 'groq' && primary !== 'groq' && inferred !== 'groq') {
+        return false;
+      }
       const p = this.getProvider(id);
       return Boolean(p.synthesizeSpeech && p.isTtsConfigured?.());
     });
@@ -549,6 +581,88 @@ export class ProviderManager {
         'Nenhum provedor de voz configurado respondeu no momento.',
         503,
         'TTS_UNAVAILABLE'
+      )
+    );
+  }
+
+  async transcribeWithFailover(
+    requestedProviderId: AIProviderId | undefined,
+    autoFallback: boolean,
+    input: ProviderTranscribeInput
+  ): Promise<FailoverTranscribeResult> {
+    const sttPriority: AIProviderId[] = ['groq', 'gemini'];
+    const ordered: AIProviderId[] = [];
+    const seen = new Set<AIProviderId>();
+
+    if (requestedProviderId && this.providers.has(requestedProviderId)) {
+      const requested = this.getProvider(requestedProviderId);
+      if (requested.transcribeAudio && requested.isConfigured()) {
+        seen.add(requestedProviderId);
+        ordered.push(requestedProviderId);
+      }
+    }
+
+    if (autoFallback || ordered.length === 0) {
+      for (const id of sttPriority) {
+        if (seen.has(id)) continue;
+        const p = this.getProvider(id);
+        if (p.transcribeAudio && p.isConfigured()) {
+          seen.add(id);
+          ordered.push(id);
+        }
+      }
+    }
+
+    if (ordered.length === 0) {
+      ordered.push('gemini');
+    }
+
+    let lastError: ProviderRequestError | null = null;
+    for (let i = 0; i < ordered.length; i += 1) {
+      const candidateId = ordered[i];
+      const provider = this.getProvider(candidateId);
+      if (!provider.transcribeAudio || !provider.isConfigured()) {
+        const missingErr = new ProviderRequestError(
+          `Transcrição via ${provider.displayName} não está configurada no servidor.`,
+          503,
+          'STT_UNAVAILABLE'
+        );
+        lastError = missingErr;
+        if (!autoFallback || i === ordered.length - 1) {
+          throw missingErr;
+        }
+        continue;
+      }
+
+      try {
+        const result = await provider.transcribeAudio(input);
+        return {
+          result,
+          usedProvider: candidateId,
+          usedProviderLabel: provider.displayName,
+        };
+      } catch (err) {
+        const classified =
+          err instanceof ProviderRequestError
+            ? err
+            : new ProviderRequestError(
+                `Falha ao transcrever em ${provider.displayName}.`,
+                503,
+                'STT_ERROR'
+              );
+        lastError = classified;
+        if (!autoFallback || i === ordered.length - 1) {
+          throw classified;
+        }
+      }
+    }
+
+    throw (
+      lastError ??
+      new ProviderRequestError(
+        'Nenhum provedor de transcrição disponível no momento.',
+        503,
+        'STT_UNAVAILABLE'
       )
     );
   }

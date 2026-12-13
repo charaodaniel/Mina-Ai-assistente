@@ -5,18 +5,25 @@ import {
   TRANSCRIBE_GEMINI_MODEL,
   TTS_GEMINI_MODEL,
 } from '../config/models.ts';
-import { getSystemInstructionForMode } from '../prompts/minaPersona.ts';
+import {
+  detectTurnResponseStyle,
+  getSystemInstructionForMode,
+} from '../prompts/minaPersona.ts';
 import {
   extractAndStripTags,
   StreamingTagFilter,
   VALID_EXPRESSIONS,
 } from './tagParser.ts';
 import type {
+  AlertCommand,
   AppearancePatch,
   ExpressionId,
+  GroundingSource,
   OutfitId,
   OutfitVariationId,
+  SettingsCommand,
   SkinId,
+  TokenUsageSnapshot,
   VisualSnapshot,
 } from '../../src/types/mina.ts';
 import type {
@@ -46,44 +53,44 @@ const MAX_RETRIES = 2;
 const RETRY_BASE_DELAY_MS = 450;
 
 const VOICE_PERSONA_STYLES: Record<string, string> = {
-  Leda: 'Youthful, light, sweet-voiced 19-year-old Brazilian woman with bright natural cadence.',
-  Laomedeia: 'Lively, upbeat, cheerful 19-year-old Brazilian woman with sparkling youthful energy.',
-  Aoede: 'Breezy, relaxed, expressive young Brazilian woman in her early twenties.',
-  Despina: 'Soft, smooth, gentle young Brazilian woman with a sweet and calming tone.',
-  Achernar: 'Delicate, tender, soft-spoken young Brazilian woman with warm closeness.',
-  Autonoe: 'Bright, smiling, clear young Brazilian woman with optimistic intonation.',
-  Vindemiatrix: 'Gentle, serene, thoughtful young Brazilian woman with delicate delivery.',
-  Sulafat: 'Warm, friendly, affectionate young Brazilian woman speaking naturally.',
-  Zephyr: 'Light, airy, youthful Brazilian woman with expressive inflection.',
-  Kore: 'Clear, balanced young Brazilian woman speaking smoothly.',
-  Puck: 'Playful, spontaneous, energetic young person speaking Brazilian Portuguese.',
+  Leda: 'Voice character: bright, sweet, youthful 22-year-old Brazilian soprano with clear melodic cadence.',
+  Laomedeia: 'Voice character: sparkling, fast-paced, upbeat young Brazilian woman with high energetic lift.',
+  Aoede: 'Voice character: airy, smooth, effortlessly conversational young Brazilian woman with relaxed rhythm.',
+  Despina: 'Voice character: soft, breathy, velvety gentle Brazilian woman with soothing intimate warmth.',
+  Achernar: 'Voice character: delicate, tender, quiet-spoken young Brazilian woman with close affectionate softness.',
+  Autonoe: 'Voice character: radiant, crisp, smiling Brazilian woman with cheerful open vowels.',
+  Vindemiatrix: 'Voice character: calm, grounded, poised mezzo-soprano Brazilian woman with serene maturity.',
+  Sulafat: 'Voice character: rich, warm, embracing young Brazilian woman with heartfelt closeness.',
+  Zephyr: 'Voice character: light, silky, expressive Brazilian woman with delicate pitch movement.',
+  Kore: 'Voice character: clear, composed, articulate Brazilian alto-mezzo with steady confident diction.',
+  Puck: 'Voice character: playful, cheeky, dynamic youthful voice with punchy rhythmic bounce.',
 };
 
 const EXPRESSION_VOCAL_STYLES: Record<ExpressionId, string> = {
   normal:
-    'Warm, natural, friendly youthful tone speaking Brazilian Portuguese smoothly and casually.',
+    'Emotional delivery: warm, natural, friendly conversational tone in Brazilian Portuguese with gentle melodic rise and fall.',
   happy:
-    'Bright, cheerful, genuinely happy youthful smile in the voice speaking Brazilian Portuguese.',
+    'Emotional delivery: genuinely happy with a bright audible smile, lively upward intonation and joyful warmth.',
   excited:
-    'Vibrant, bubbly, genuinely excited and sparkling youthful voice speaking Brazilian Portuguese.',
+    'Emotional delivery: bursting with genuine excitement, faster upbeat tempo, sparkling energetic inflection.',
   smiling:
-    'Gentle, affectionate, welcoming youthful voice with a soft smile speaking Brazilian Portuguese.',
+    'Emotional delivery: affectionate, welcoming soft smile audible in every phrase with gentle expressive pacing.',
   curious:
-    'Inquisitive, attentive, lively youthful voice speaking Brazilian Portuguese with curious inflection.',
+    'Emotional delivery: genuinely intrigued and inquisitive, playful questioning rise at the end of phrases.',
   surprised:
-    'Expressive, genuinely surprised and animated youthful voice speaking Brazilian Portuguese.',
+    'Emotional delivery: spontaneous startled gasp of surprise, bright animated pitch jump and lively reaction.',
   shy:
-    'Soft-spoken, bashful, sweet and slightly shy youthful voice speaking Brazilian Portuguese.',
+    'Emotional delivery: softly flustered, sweet, slightly bashful and gentle hesitation with tender lowered volume.',
   thoughtful:
-    'Calm, reflective, gentle youthful voice speaking Brazilian Portuguese thoughtfully.',
+    'Emotional delivery: reflective, calm and unhurried with thoughtful micro-pauses.',
   sleepy:
-    'Soft, relaxed, cozy late-night gentle youthful voice speaking Brazilian Portuguese slowly.',
+    'Emotional delivery: drowsy, soft, cozy slow late-night delivery with relaxed gentle sighs.',
   sad:
-    'Empathetic, tender, slightly melancholic and comforting youthful voice speaking Brazilian Portuguese.',
+    'Emotional delivery: tender, empathetic, softly melancholic with gentle downward cadence.',
   angry:
-    'Slightly pouting, candid yet sweet youthful voice speaking Brazilian Portuguese.',
+    'Emotional delivery: playfully pouting, candid and slightly firm yet sweet.',
   affectionate:
-    'Very tender, caring, fond and reassuring youthful voice speaking Brazilian Portuguese warmly.',
+    'Emotional delivery: deeply tender, fond, caring and warm with soft smiling closeness.',
 };
 
 function sleep(ms: number): Promise<void> {
@@ -100,6 +107,147 @@ function buildThinkingConfig(
     return { thinkingLevel: ThinkingLevel.LOW };
   }
   return undefined;
+}
+
+function extractGeminiUsage(
+  meta?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    totalTokenCount?: number;
+  } | null
+): TokenUsageSnapshot | undefined {
+  if (!meta) return undefined;
+  const promptTokens = Number(meta.promptTokenCount ?? 0);
+  const completionTokens = Number(meta.candidatesTokenCount ?? 0);
+  const totalTokens = Number(
+    meta.totalTokenCount ?? promptTokens + completionTokens
+  );
+  if (promptTokens === 0 && completionTokens === 0 && totalTokens === 0) {
+    return undefined;
+  }
+  return {
+    promptTokens: Math.max(0, promptTokens),
+    completionTokens: Math.max(0, completionTokens),
+    totalTokens: Math.max(0, totalTokens),
+    estimated: false,
+  };
+}
+
+interface RawGroundingCandidate {
+  groundingMetadata?: {
+    groundingChunks?: Array<{
+      web?: {
+        uri?: string;
+        title?: string;
+      };
+    }>;
+    webSearchQueries?: string[];
+  };
+}
+
+function extractGroundingMetadata(
+  candidates?: RawGroundingCandidate[] | null
+): { groundingSources: GroundingSource[]; searchQueries: string[] } {
+  const meta = candidates?.[0]?.groundingMetadata;
+  if (!meta) {
+    return { groundingSources: [], searchQueries: [] };
+  }
+
+  const seenUris = new Set<string>();
+  const groundingSources: GroundingSource[] = [];
+
+  for (const chunk of meta.groundingChunks ?? []) {
+    const rawUri = chunk?.web?.uri?.trim();
+    if (!rawUri || !/^https?:\/\//i.test(rawUri) || seenUris.has(rawUri)) {
+      continue;
+    }
+    seenUris.add(rawUri);
+    let title = chunk?.web?.title?.trim() ?? '';
+    if (!title) {
+      try {
+        title = new URL(rawUri).hostname.replace(/^www\./, '');
+      } catch {
+        title = 'Fonte Google';
+      }
+    }
+    groundingSources.push({ title: title.slice(0, 90), uri: rawUri });
+    if (groundingSources.length >= 5) break;
+  }
+
+  const seenQueries = new Set<string>();
+  const searchQueries: string[] = [];
+  for (const q of meta.webSearchQueries ?? []) {
+    const clean = typeof q === 'string' ? q.trim() : '';
+    if (!clean || seenQueries.has(clean.toLowerCase())) continue;
+    seenQueries.add(clean.toLowerCase());
+    searchQueries.push(clean.slice(0, 120));
+    if (searchQueries.length >= 4) break;
+  }
+
+  return { groundingSources, searchQueries };
+}
+
+const WEATHER_EXCLUSION_REGEX =
+  /\b(?:faz|fazer|fazia|h[aá]|muito|pouco|sem|passar|perder|ganhar|mesmo|todo|livre|bom|mau|curto|longo|quanto)\s+tempo\b/i;
+
+const WEATHER_SEARCH_REGEX =
+  /(?:previs[aã]o\s+(?:do\s+tempo|detalhada|completa|simplificada|simples|de\s+hoje|de\s+amanh[aã]|de\s+chuva|para)|como\s+(?:est[aá]|t[aá]|fica|vai\s+ficar)\s+(?:o\s+)?(?:tempo|clima)|qual\s+(?:o|a)\s+(?:clima|previs[aã]o)|vai\s+chover|chovendo|temperatura|sensa[cç][aã]o\s+t[eé]rmica|clima\b|umidade\s+do\s+ar|indice\s+uv|índice\s+uv|weather|forecast|\btempo\s+(?:hoje|amanh[aã]|agora|em|na|no|para)\b)/i;
+
+const CURRENCY_SEARCH_REGEX =
+  /(?:cota[cç][aã]o|c[aâ]mbio|d[oó]lar|euro\b|euros\b|libra\s+esterlina|\biene\b|\byen\b|\bpeso\b|franco\s+su[ií][cç]o|\byuan\b|\bbitcoin\b|\bbtc\b|\bethereum\b|\beth\b|criptomoeda|converte[r]?|convers[aã]o\s+(?:de\s+)?moeda|\busd\b|\bbrl\b|\beur\b|\bgbp\b|\bjpy\b|\bcad\b|\baud\b|quanto\s+(?:t[aá]|est[aá]|vale)\s+(?:o|um|1)\s+(?:d[oó]lar|euro|libra|iene|bitcoin)|exchange\s+rate)/i;
+
+const REALTIME_WEB_SEARCH_REGEX =
+  /(?:pesquis[ae]|busque|busca\s+no\s+google|procur[ae]\s+no\s+google|no\s+google|not[ií]cia|not[ií]cias|[uú]ltimas?\s+novidades|placar|resultado\s+do\s+jogo|campeonato|tabela\s+do\s+brasileir[aã]o|ibovespa|taxa\s+selic|bolsa\s+de\s+valores|quem\s+ganhou|hor[aá]rio\s+(?:atual|agora|em)|fuso\s+hor[aá]rio|pre[cç]o\s+atual|lan[cç]amento\s+recente|\bhoje\s+(?:no\s+mundo|em)\b)/i;
+
+const SHORT_FOLLOWUP_REGEX =
+  /^(?:e\s+(?:amanh[aã]|depois|semana|hoje|agora|o\s+\w+|a\s+\w+|em\s+\w+|na\s+\w+|no\s+\w+|para\s+\w+|pra\s+\w+|\d+)|qual\s+(?:a\s+)?(?:m[ií]nima|m[aá]xima|previs[aã]o|cota[cç][aã]o|valor)|converte?\s+|quanto\s+(?:d[aá]|fica|t[aá])\b|(?:poderia|pode|consegue|me\s+d[aá]|me\s+diz|quero|manda).*(?:detalhad|complet|simples|resumid|curt|mais\s+detalhes)|vers[aã]o\s+(?:simples|detalhada|completa|curta)|(?:agora\s+)?(?:detalhad[oa]|resumid[oa]|simples)\b)/i;
+
+function matchesSearchTopic(text: string): boolean {
+  const normalized = text.trim();
+  if (!normalized) return false;
+  if (CURRENCY_SEARCH_REGEX.test(normalized)) return true;
+  if (REALTIME_WEB_SEARCH_REGEX.test(normalized)) return true;
+  const cleanedWeather = normalized.replace(WEATHER_EXCLUSION_REGEX, ' ');
+  return WEATHER_SEARCH_REGEX.test(cleanedWeather);
+}
+
+export function shouldQueryGoogleSearch(
+  message: string,
+  history?: ProviderConversationTurn[]
+): boolean {
+  if (matchesSearchTopic(message)) {
+    return true;
+  }
+
+  const trimmed = message.trim();
+  if (trimmed.length <= 140 && SHORT_FOLLOWUP_REGEX.test(trimmed) && history?.length) {
+    const recentTurns = history.slice(-3);
+    if (recentTurns.some((turn) => matchesSearchTopic(turn.content))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isSearchToolQuotaOrUnsupported(
+  err: unknown,
+  classified: ProviderRequestError
+): boolean {
+  if (classified.code === 'RESOURCE_EXHAUSTED' || classified.statusCode === 429) {
+    return true;
+  }
+  const raw = (err instanceof Error ? err.message : String(err ?? '')).toUpperCase();
+  return (
+    (raw.includes('GOOGLE_SEARCH') ||
+      raw.includes('SEARCH') ||
+      raw.includes('GROUNDING') ||
+      raw.includes('TOOL')) &&
+    (raw.includes('400') ||
+      raw.includes('INVALID_ARGUMENT') ||
+      raw.includes('UNSUPPORTED') ||
+      raw.includes('PERMISSION'))
+  );
 }
 
 function formatHistoryToContents(
@@ -257,13 +405,29 @@ export class GeminiProvider implements AIProvider {
   ): Promise<ProviderGenerateResult> {
     const { ai } = ensureClients();
     const model = resolveGeminiModelId(input.modelId);
-    const systemInstruction = getSystemInstructionForMode(
-      input.mode,
-      input.personality,
-      input.memoryFacts,
-      input.screenContext,
-      Boolean(input.visualSnapshot?.data)
-    );
+    const wantGoogleSearch =
+      input.webSearchEnabled !== false &&
+      shouldQueryGoogleSearch(input.message, input.history);
+    const turnResponseStyle = detectTurnResponseStyle(input.message);
+    let activeGoogleSearch = wantGoogleSearch;
+    let searchQuotaExceeded = false;
+
+    const buildInstruction = () =>
+      getSystemInstructionForMode(
+        input.mode,
+        input.personality,
+        input.memoryFacts,
+        input.screenContext,
+        Boolean(input.visualSnapshot?.data),
+        input.usageSummary,
+        input.conversationRecallContext,
+        input.capabilitiesContext,
+        input.localDateTime,
+        activeGoogleSearch,
+        searchQuotaExceeded,
+        turnResponseStyle
+      );
+
     const contents = formatHistoryToContents(
       input.history,
       input.message,
@@ -271,6 +435,7 @@ export class GeminiProvider implements AIProvider {
     );
 
     let lastError: ProviderRequestError | null = null;
+    let searchFallbackDone = false;
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
       try {
@@ -279,7 +444,8 @@ export class GeminiProvider implements AIProvider {
           model,
           contents,
           config: {
-            systemInstruction,
+            systemInstruction: buildInstruction(),
+            ...(activeGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
             ...(thinkingConfig ? { thinkingConfig } : {}),
             abortSignal: input.signal,
           },
@@ -295,15 +461,40 @@ export class GeminiProvider implements AIProvider {
           );
         }
 
+        const grounding = extractGroundingMetadata(
+          response.candidates as RawGroundingCandidate[] | undefined
+        );
+
         return {
           text,
           model,
           expression: parsed.expression,
           appearancePatch: parsed.appearancePatch,
+          alertCommand: parsed.alertCommand,
+          settingsCommand: parsed.settingsCommand,
+          ...(grounding.groundingSources.length > 0
+            ? { groundingSources: grounding.groundingSources }
+            : {}),
+          ...(grounding.searchQueries.length > 0
+            ? { searchQueries: grounding.searchQueries }
+            : {}),
+          usage: extractGeminiUsage(response.usageMetadata),
         };
       } catch (err) {
         const classified = classifyGeminiError(err);
         lastError = classified;
+
+        if (
+          activeGoogleSearch &&
+          !searchFallbackDone &&
+          isSearchToolQuotaOrUnsupported(err, classified)
+        ) {
+          searchFallbackDone = true;
+          activeGoogleSearch = false;
+          searchQuotaExceeded = true;
+          attempt = -1;
+          continue;
+        }
 
         if (attempt < MAX_RETRIES && isRetryable(classified)) {
           await sleep(RETRY_BASE_DELAY_MS * Math.pow(2, attempt));
@@ -323,17 +514,39 @@ export class GeminiProvider implements AIProvider {
     input: ProviderGenerateInput,
     onDelta: (chunkText: string) => void,
     onSentiment?: (expression: ExpressionId) => void,
-    onAppearance?: (patch: AppearancePatch) => void
+    onAppearance?: (patch: AppearancePatch) => void,
+    onAlert?: (alertCommand: AlertCommand) => void,
+    onSettings?: (settingsCommand: SettingsCommand) => void,
+    onGrounding?: (info: {
+      groundingSources: GroundingSource[];
+      searchQueries?: string[];
+    }) => void
   ): Promise<ProviderGenerateResult> {
     const { ai } = ensureClients();
     const model = resolveGeminiModelId(input.modelId);
-    const systemInstruction = getSystemInstructionForMode(
-      input.mode,
-      input.personality,
-      input.memoryFacts,
-      input.screenContext,
-      Boolean(input.visualSnapshot?.data)
-    );
+    const wantGoogleSearch =
+      input.webSearchEnabled !== false &&
+      shouldQueryGoogleSearch(input.message, input.history);
+    const turnResponseStyle = detectTurnResponseStyle(input.message);
+    let activeGoogleSearch = wantGoogleSearch;
+    let searchQuotaExceeded = false;
+
+    const buildInstruction = () =>
+      getSystemInstructionForMode(
+        input.mode,
+        input.personality,
+        input.memoryFacts,
+        input.screenContext,
+        Boolean(input.visualSnapshot?.data),
+        input.usageSummary,
+        input.conversationRecallContext,
+        input.capabilitiesContext,
+        input.localDateTime,
+        activeGoogleSearch,
+        searchQuotaExceeded,
+        turnResponseStyle
+      );
+
     const contents = formatHistoryToContents(
       input.history,
       input.message,
@@ -341,11 +554,17 @@ export class GeminiProvider implements AIProvider {
     );
 
     let lastError: ProviderRequestError | null = null;
+    let searchFallbackDone = false;
 
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
       let emittedAnyChunk = false;
       let resolvedExpression: ExpressionId | undefined;
       let resolvedAppearance: AppearancePatch | undefined;
+      let resolvedAlert: AlertCommand | undefined;
+      let resolvedSettings: SettingsCommand | undefined;
+      let resolvedGroundingSources: GroundingSource[] = [];
+      let resolvedSearchQueries: string[] = [];
+      let resolvedUsage: TokenUsageSnapshot | undefined;
       let fullCleanText = '';
       const tagFilter = new StreamingTagFilter();
 
@@ -355,13 +574,51 @@ export class GeminiProvider implements AIProvider {
           model,
           contents,
           config: {
-            systemInstruction,
+            systemInstruction: buildInstruction(),
+            ...(activeGoogleSearch ? { tools: [{ googleSearch: {} }] } : {}),
             ...(thinkingConfig ? { thinkingConfig } : {}),
             abortSignal: input.signal,
           },
         });
 
         for await (const chunk of stream) {
+          const chunkUsage = extractGeminiUsage(chunk.usageMetadata);
+          if (chunkUsage) {
+            resolvedUsage = chunkUsage;
+          }
+
+          const chunkGrounding = extractGroundingMetadata(
+            chunk.candidates as RawGroundingCandidate[] | undefined
+          );
+          if (
+            chunkGrounding.groundingSources.length > 0 ||
+            chunkGrounding.searchQueries.length > 0
+          ) {
+            const seenUri = new Set(resolvedGroundingSources.map((s) => s.uri));
+            for (const src of chunkGrounding.groundingSources) {
+              if (!seenUri.has(src.uri) && resolvedGroundingSources.length < 5) {
+                seenUri.add(src.uri);
+                resolvedGroundingSources.push(src);
+              }
+            }
+            const seenQ = new Set(
+              resolvedSearchQueries.map((q) => q.toLowerCase())
+            );
+            for (const q of chunkGrounding.searchQueries) {
+              if (!seenQ.has(q.toLowerCase()) && resolvedSearchQueries.length < 4) {
+                seenQ.add(q.toLowerCase());
+                resolvedSearchQueries.push(q);
+              }
+            }
+            onGrounding?.({
+              groundingSources: [...resolvedGroundingSources],
+              searchQueries:
+                resolvedSearchQueries.length > 0
+                  ? [...resolvedSearchQueries]
+                  : undefined,
+            });
+          }
+
           const piece = chunk.text ?? '';
           if (!piece) continue;
 
@@ -376,6 +633,20 @@ export class GeminiProvider implements AIProvider {
               ...filtered.appearancePatch,
             };
             onAppearance?.(resolvedAppearance);
+          }
+          if (filtered.alertCommand) {
+            resolvedAlert = {
+              ...(resolvedAlert ?? {}),
+              ...filtered.alertCommand,
+            };
+            onAlert?.(resolvedAlert);
+          }
+          if (filtered.settingsCommand) {
+            resolvedSettings = {
+              ...(resolvedSettings ?? {}),
+              ...filtered.settingsCommand,
+            };
+            onSettings?.(resolvedSettings);
           }
           if (filtered.text.length > 0) {
             emittedAnyChunk = true;
@@ -395,6 +666,20 @@ export class GeminiProvider implements AIProvider {
             ...tail.appearancePatch,
           };
           onAppearance?.(resolvedAppearance);
+        }
+        if (tail.alertCommand) {
+          resolvedAlert = {
+            ...(resolvedAlert ?? {}),
+            ...tail.alertCommand,
+          };
+          onAlert?.(resolvedAlert);
+        }
+        if (tail.settingsCommand) {
+          resolvedSettings = {
+            ...(resolvedSettings ?? {}),
+            ...tail.settingsCommand,
+          };
+          onSettings?.(resolvedSettings);
         }
         if (tail.text.length > 0) {
           emittedAnyChunk = true;
@@ -416,6 +701,15 @@ export class GeminiProvider implements AIProvider {
           model,
           expression: resolvedExpression,
           appearancePatch: resolvedAppearance,
+          alertCommand: resolvedAlert,
+          settingsCommand: resolvedSettings,
+          ...(resolvedGroundingSources.length > 0
+            ? { groundingSources: resolvedGroundingSources }
+            : {}),
+          ...(resolvedSearchQueries.length > 0
+            ? { searchQueries: resolvedSearchQueries }
+            : {}),
+          usage: resolvedUsage,
         };
       } catch (err) {
         if (input.signal?.aborted) {
@@ -427,6 +721,19 @@ export class GeminiProvider implements AIProvider {
         }
         const classified = classifyGeminiError(err);
         lastError = classified;
+
+        if (
+          !emittedAnyChunk &&
+          activeGoogleSearch &&
+          !searchFallbackDone &&
+          isSearchToolQuotaOrUnsupported(err, classified)
+        ) {
+          searchFallbackDone = true;
+          activeGoogleSearch = false;
+          searchQuotaExceeded = true;
+          attempt = -1;
+          continue;
+        }
 
         if (
           !emittedAnyChunk &&
@@ -494,6 +801,7 @@ export class GeminiProvider implements AIProvider {
         return {
           text,
           model: TRANSCRIBE_GEMINI_MODEL,
+          usage: extractGeminiUsage(response.usageMetadata),
         };
       } catch (err) {
         const classified = classifyGeminiError(err);
@@ -518,7 +826,10 @@ export class GeminiProvider implements AIProvider {
   ): Promise<ProviderSynthesizeResult> {
     const { ttsAi } = ensureClients();
     const cleanText = input.text
-      .replace(/\[\[mood:[a-z]+\]\]/gi, '')
+      .replace(/\[\[(mood|look|alert|settings):[^\]]*\]\]/gi, '')
+      .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/\[(\d+(?:,\s*\d+)*)\]/g, '')
       .replace(/[*_`#]+/g, '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -539,7 +850,7 @@ export class GeminiProvider implements AIProvider {
     const voiceName = resolveVoiceIdForProvider('gemini', input.voiceName);
     const voicePersona =
       VOICE_PERSONA_STYLES[voiceName] ?? VOICE_PERSONA_STYLES.Leda;
-    const vocalStyle = `${voicePersona} ${EXPRESSION_VOCAL_STYLES[expression]}`;
+    const vocalStyle = `${voicePersona} ${EXPRESSION_VOCAL_STYLES[expression]} Keep this exact voice timbre consistent while expressing the emotion naturally in Brazilian Portuguese.`;
 
     let lastError: ProviderRequestError | null = null;
 
@@ -589,6 +900,12 @@ export class GeminiProvider implements AIProvider {
           audioBase64,
           mimeType: audioPart?.inlineData?.mimeType || 'audio/wav',
           model: TTS_GEMINI_MODEL,
+          usage: extractGeminiUsage(response.usageMetadata) ?? {
+            promptTokens: Math.max(1, Math.ceil(cleanText.length / 4)),
+            completionTokens: 0,
+            totalTokens: Math.max(1, Math.ceil(cleanText.length / 4)),
+            estimated: true,
+          },
         };
       } catch (err) {
         const classified = classifyGeminiError(err);

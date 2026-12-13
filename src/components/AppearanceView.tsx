@@ -1,4 +1,16 @@
-import { Check, Eye, Grid3X3, Sparkles, Wand2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Eye,
+  Grid3X3,
+  MapPin,
+  Palette,
+  Sparkles,
+  Sun,
+  Wand2,
+} from 'lucide-react';
+import { MINA_CHARACTER_PROFILE } from '../characters/characterRegistry';
 import { OUTFIT_CATALOG } from '../core/avatarEngine';
 import type {
   AccessoryId,
@@ -8,10 +20,14 @@ import type {
   CharacterScale,
   OutfitId,
   OutfitVariationId,
+  PoseMode,
   SkinId,
+  TimeLightingMode,
 } from '../types/mina';
 import {
+  resolveTimeLighting,
   SKIN_CATALOG,
+  TIME_LIGHTING_CATALOG,
   wardrobeController,
 } from '../wardrobe/WardrobeController';
 
@@ -36,6 +52,9 @@ export function AppearanceView({
   onAskMinaPickLook,
   onAskMinaCommentLook,
 }: AppearanceViewProps) {
+  const [copiedSpec, setCopiedSpec] = useState(false);
+  const [showFullSheet, setShowFullSheet] = useState(false);
+
   const outfits = Object.values(OUTFIT_CATALOG).filter(
     (o) => o.id !== 'delicate-concept'
   );
@@ -45,6 +64,12 @@ export function AppearanceView({
   const compatibleAccessories = wardrobeController.getCompatibleAccessories(
     appearance.outfitId
   );
+  const visualSpec = MINA_CHARACTER_PROFILE.visualStyleSpec;
+  const universeEnvs = MINA_CHARACTER_PROFILE.universeEnvironments;
+  const lightingMode = appearance.lightingMode ?? 'auto';
+  const activeTimeLighting = resolveTimeLighting(lightingMode);
+  const poseMode = appearance.poseMode ?? 'auto';
+  const activeOutfit = OUTFIT_CATALOG[appearance.outfitId] ?? OUTFIT_CATALOG['dia-a-dia'];
 
   const handleToggleAccessory = (id: AccessoryId) => {
     const exists = appearance.accessories.includes(id);
@@ -52,6 +77,16 @@ export function AppearanceView({
       ? appearance.accessories.filter((a) => a !== id)
       : [...appearance.accessories, id];
     onUpdateAppearance({ accessories: next });
+  };
+
+  const handleCopyPromptSpec = async () => {
+    try {
+      await navigator.clipboard.writeText(visualSpec.masterPromptReference);
+      setCopiedSpec(true);
+      window.setTimeout(() => setCopiedSpec(false), 2400);
+    } catch {
+      setCopiedSpec(false);
+    }
   };
 
   return (
@@ -517,6 +552,398 @@ export function AppearanceView({
               ))}
             </div>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-[#C4A7FF]/12 bg-[#0D091D]/70 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-[#E5DAFF]">
+              Comportamento das poses
+            </span>
+            {activeOutfit.momentPose && (
+              <span className="text-[11px] text-[#F5A8D5]">
+                Pose especial: {activeOutfit.momentPose.label}
+              </span>
+            )}
+          </div>
+          <div className="grid gap-1.5 sm:grid-cols-3">
+            {(
+              [
+                {
+                  id: 'auto',
+                  label: 'Automática (momento)',
+                  hint: 'Usa a pose padrão em pé e alterna conforme a emoção',
+                },
+                {
+                  id: 'standard',
+                  label: 'Sempre pose padrão',
+                  hint: 'Mantém a postura padrão em pé em todos os modelos',
+                },
+                {
+                  id: 'moment',
+                  label: 'Pose do momento',
+                  hint: 'Destaca a pose clássica especial do modelo atual',
+                },
+              ] as Array<{ id: PoseMode; label: string; hint: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.hint}
+                onClick={() => onUpdateAppearance({ poseMode: opt.id })}
+                className={`rounded-xl border px-2.5 py-2 text-left transition-colors ${
+                  poseMode === opt.id
+                    ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#120D24]/70 text-[#C4A7FF]/80 hover:text-white'
+                }`}
+              >
+                <div className="text-[11px] font-semibold whitespace-nowrap">
+                  {opt.label}
+                </div>
+                <div className="mt-0.5 text-[10px] leading-snug text-[#C4A7FF]/68">
+                  {opt.hint}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* 6. Guia visual oficial (Referência para imagens, 3D e animações) */}
+      <section className="space-y-4 rounded-2xl border border-[#F5A8D5]/22 bg-[#120D24]/85 p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#C4A7FF]/12 pb-3.5">
+          <div>
+            <div className="flex items-center gap-2">
+              <Palette className="h-4 w-4 text-[#F5A8D5]" aria-hidden="true" />
+              <h3 className="font-display text-base font-semibold text-[#F5F0FF]">
+                06. Referência visual oficial · {visualSpec.artisticDirection}
+              </h3>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[#C4A7FF]/75">
+              {visualSpec.humanFirstPrinciple}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopyPromptSpec}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#C4A7FF]/22 bg-[#1A1233]/85 px-3 py-2 text-xs font-medium text-[#E5DAFF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+          >
+            {copiedSpec ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+                <span>Guia copiado</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5 text-[#C4A7FF]" aria-hidden="true" />
+                <span>Copiar guia para imagem e 3D</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Prancha visual oficial das 4 variações + traços fixos */}
+        <div className="grid gap-4 lg:grid-cols-5">
+          <div className="lg:col-span-2 space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowFullSheet((prev) => !prev)}
+              className="group relative block w-full overflow-hidden rounded-xl border border-[#C4A7FF]/20 bg-[#0D091D] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C4A7FF]"
+            >
+              <img
+                src={visualSpec.referenceSheetSrc}
+                alt="Prancha oficial da Mina com as 4 variações: Trabalho, Dia a dia, Noite e Dormir"
+                className="w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              />
+              <span className="block border-t border-[#C4A7FF]/12 px-3 py-1.5 text-[11px] font-medium text-[#C4A7FF]/85">
+                {showFullSheet
+                  ? 'Clique para recolher visualização ampliada'
+                  : 'Prancha oficial (Trabalho · Dia a dia · Noite · Dormir) — clique para ampliar'}
+              </span>
+            </button>
+
+            <div className="rounded-xl border border-[#C4A7FF]/14 bg-[#0D091D]/70 p-3 space-y-2">
+              <p className="text-[11px] font-semibold text-[#E5DAFF]">
+                Paleta predominante
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {visualSpec.palette.map((swatch) => (
+                  <div key={swatch.name} className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="h-4 w-4 shrink-0 rounded-md border border-white/15"
+                      style={{ backgroundColor: swatch.hex }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate text-[11px] text-[#C4A7FF]/85">
+                      {swatch.name}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-3 space-y-3">
+            <div className="grid gap-2 sm:grid-cols-2">
+              {visualSpec.physicalTraits.map((trait) => (
+                <div
+                  key={trait.label}
+                  className="rounded-xl border border-[#C4A7FF]/12 bg-[#0D091D]/65 p-2.5"
+                >
+                  <p className="text-[11px] font-semibold text-[#F5A8D5]">
+                    {trait.label}
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#C4A7FF]/80">
+                    {trait.detail}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-xl border border-[#C4A7FF]/12 bg-[#0D091D]/65 p-3">
+              <p className="text-[11px] font-semibold text-[#E5DAFF]">
+                Invariantes de identidade (imagens, avatar 3D e animações)
+              </p>
+              <ul className="mt-1.5 space-y-1 text-xs text-[#C4A7FF]/78">
+                {visualSpec.invariants.map((rule) => (
+                  <li key={rule} className="flex items-start gap-1.5">
+                    <span aria-hidden="true" className="text-[#F5A8D5]">
+                      ·
+                    </span>
+                    <span>{rule}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        {showFullSheet && (
+          <div className="overflow-hidden rounded-xl border border-[#F5A8D5]/30 bg-[#090614] p-2">
+            <img
+              src={visualSpec.referenceSheetSrc}
+              alt="Visualização ampliada da prancha oficial da Mina"
+              className="mx-auto max-h-[540px] w-auto rounded-lg object-contain"
+            />
+          </div>
+        )}
+
+        {/* As 4 variações oficiais de guarda-roupa */}
+        <div className="space-y-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-display text-sm font-semibold text-[#E5DAFF]">
+              As 4 variações oficiais de guarda-roupa
+            </h4>
+            <span className="text-[11px] text-[#C4A7FF]/70">
+              {visualSpec.wardrobePillars.join(' · ')}
+            </span>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {visualSpec.wardrobeArchetypes.map((arch) => {
+              const isActive = appearance.outfitId === arch.recommendedLook.outfitId;
+              return (
+                <div
+                  key={arch.id}
+                  className={`flex flex-col justify-between rounded-xl border p-3.5 space-y-2.5 transition-colors ${
+                    isActive
+                      ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/18'
+                      : 'border-[#C4A7FF]/16 bg-[#0D091D]/72'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="h-20 w-16 shrink-0 overflow-hidden rounded-lg border border-[#C4A7FF]/22 bg-[#1A264A]">
+                      <img
+                        src={arch.previewSrc}
+                        alt={`Mina — ${arch.title}`}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover object-top"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-display text-sm font-semibold text-[#F5F0FF]">
+                          {arch.number}. {arch.title}
+                        </span>
+                        <span className="text-[11px] font-medium text-[#F5A8D5]">
+                          {arch.subtitle}
+                        </span>
+                      </div>
+                      <p className="text-[11px] italic text-[#C4A7FF]/70">
+                        “{arch.tagline}”
+                      </p>
+                      <ul className="space-y-0.5 pt-0.5 text-[11px] text-[#C4A7FF]/82">
+                        {arch.pieces.map((piece) => (
+                          <li key={piece} className="flex items-start gap-1.5">
+                            <span aria-hidden="true" className="text-[#F5A8D5]">
+                              ·
+                            </span>
+                            <span>{piece}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-[#C4A7FF]/10 pt-2.5">
+                    <span className="text-[11px] text-[#C4A7FF]/65 line-clamp-1">
+                      {arch.occasion}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateAppearance(arch.recommendedLook)}
+                      className="shrink-0 rounded-lg border border-[#C4A7FF]/22 bg-[#1A1233]/85 px-2.5 py-1 text-[11px] font-medium text-[#E5DAFF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+                    >
+                      {isActive ? 'Visual ativo' : 'Aplicar visual e cenário'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 7. Universo da Mina: Casa, Cidade Digital e Iluminação por horário */}
+      <section className="space-y-4 rounded-2xl border border-[#C4A7FF]/20 bg-[#120D24]/85 p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#C4A7FF]/12 pb-3.5">
+          <div>
+            <div className="flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-[#F5A8D5]" aria-hidden="true" />
+              <h3 className="font-display text-base font-semibold text-[#F5F0FF]">
+                07. Universo da Mina · Casa e Cidade Digital
+              </h3>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-[#C4A7FF]/75">
+              Apartamento tecnológico japonês contemporâneo como cenário permanente e a cidade digital como expansão para passeios e rotina.
+            </p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#F5A8D5]">
+            <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {lightingMode === 'auto'
+                ? `Luz automática (${activeTimeLighting.label})`
+                : activeTimeLighting.label}
+            </span>
+          </span>
+        </div>
+
+        {/* Iluminação por horário */}
+        <div className="rounded-xl border border-[#C4A7FF]/14 bg-[#0D091D]/72 p-3 space-y-2">
+          <p className="text-[11px] font-semibold text-[#E5DAFF]">
+            Iluminação ambiental pelo horário
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => onUpdateAppearance({ lightingMode: 'auto' })}
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                lightingMode === 'auto'
+                  ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-[#F5F0FF]'
+                  : 'border-[#C4A7FF]/16 bg-[#130D26]/70 text-[#C4A7FF]/78 hover:text-white'
+              }`}
+            >
+              Automática (horário atual)
+            </button>
+            {(Object.values(TIME_LIGHTING_CATALOG) as Array<
+              (typeof TIME_LIGHTING_CATALOG)[keyof typeof TIME_LIGHTING_CATALOG]
+            >).map((light) => {
+              const selected = lightingMode === light.id;
+              return (
+                <button
+                  key={light.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateAppearance({
+                      lightingMode: light.id as TimeLightingMode,
+                    })
+                  }
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                    selected
+                      ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-[#F5F0FF]'
+                      : 'border-[#C4A7FF]/16 bg-[#130D26]/70 text-[#C4A7FF]/78 hover:text-white'
+                  }`}
+                >
+                  {light.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 6 Ambientes Independentes */}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {universeEnvs.map((env) => {
+            const isCurrentRoom = appearance.skinId === env.id;
+            const pairedOutfit = OUTFIT_CATALOG[env.pairedOutfitId];
+            return (
+              <div
+                key={env.id}
+                className={`flex flex-col justify-between overflow-hidden rounded-xl border transition-colors ${
+                  isCurrentRoom
+                    ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/18'
+                    : 'border-[#C4A7FF]/16 bg-[#0D091D]/74'
+                }`}
+              >
+                <div className="relative h-28 w-full overflow-hidden border-b border-[#C4A7FF]/12 bg-[#090614]">
+                  <img
+                    src={env.bgSrc}
+                    alt={`${env.name} — ${env.role}`}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between p-3.5 space-y-2.5">
+                  <div className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-display text-sm font-semibold text-[#F5F0FF]">
+                        {env.number}. {env.name}
+                      </span>
+                      <span className="text-[11px] text-[#F5A8D5]">
+                        {env.category === 'casa' ? 'Casa' : 'Exterior'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] font-medium text-[#C4A7FF]">
+                      {env.role}
+                    </p>
+                    <p className="text-xs leading-relaxed text-[#C4A7FF]/78">
+                      {env.description}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#C4A7FF]/10 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onUpdateAppearance({ skinId: env.id })}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                        isCurrentRoom
+                          ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/30 text-[#F5F0FF]'
+                          : 'border-[#C4A7FF]/22 bg-[#1A1233]/85 text-[#E5DAFF] hover:border-[#F5A8D5]/45 hover:text-white'
+                      }`}
+                    >
+                      {isCurrentRoom ? 'Ambiente atual' : 'Ir para ambiente'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateAppearance({
+                          skinId: env.id,
+                          outfitId: env.pairedOutfitId,
+                          outfitVariationId:
+                            env.pairedOutfitId === 'dormir' ? 'relaxed' : 'default',
+                        })
+                      }
+                      className="rounded-lg border border-[#C4A7FF]/18 bg-[#120C24]/85 px-2.5 py-1 text-[11px] font-medium text-[#C4A7FF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/45 hover:text-white"
+                    >
+                      Ir + {pairedOutfit?.shortLabel ?? 'Look'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>

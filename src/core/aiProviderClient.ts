@@ -1,10 +1,14 @@
 import type {
   AIProviderId,
+  AlertCommand,
   AppearancePatch,
   ChatRequestPayload,
   ChatStreamChunk,
   ExpressionId,
+  GroundingSource,
   ProviderHealthStatus,
+  SettingsCommand,
+  TokenUsageSnapshot,
 } from '../types/mina';
 
 export interface ProviderResolvedInfo {
@@ -18,6 +22,12 @@ export interface SendChatCallbacks {
   onDelta?: (chunkText: string) => void;
   onSentiment?: (expression: ExpressionId) => void;
   onAppearance?: (patch: AppearancePatch) => void;
+  onAlert?: (alertCommand: AlertCommand) => void;
+  onSettings?: (settingsCommand: SettingsCommand) => void;
+  onGrounding?: (info: {
+    groundingSources: GroundingSource[];
+    searchQueries?: string[];
+  }) => void;
   onProviderResolved?: (info: ProviderResolvedInfo) => void;
   signal?: AbortSignal;
 }
@@ -27,10 +37,15 @@ export interface SendChatResult {
   model?: string;
   expression?: ExpressionId;
   appearancePatch?: AppearancePatch;
+  alertCommand?: AlertCommand;
+  settingsCommand?: SettingsCommand;
+  groundingSources?: GroundingSource[];
+  searchQueries?: string[];
   provider?: AIProviderId;
   providerLabel?: string;
   fallbackFrom?: AIProviderId;
   fallbackNotice?: string;
+  usage?: TokenUsageSnapshot;
 }
 
 export interface SynthesizeSpeechOptions {
@@ -47,6 +62,7 @@ export interface SynthesizeSpeechResult {
   providerLabel?: string;
   fallbackFrom?: AIProviderId;
   fallbackNotice?: string;
+  usage?: TokenUsageSnapshot;
 }
 
 export interface ClientAIProvider {
@@ -59,8 +75,15 @@ export interface ClientAIProvider {
   ): Promise<SendChatResult>;
   transcribeAudio?(
     audioBase64: string,
-    mimeType: string
-  ): Promise<{ text: string; model?: string }>;
+    mimeType: string,
+    options?: { autoFallback?: boolean }
+  ): Promise<{
+    text: string;
+    model?: string;
+    provider?: AIProviderId;
+    providerLabel?: string;
+    usage?: TokenUsageSnapshot;
+  }>;
   synthesizeSpeech?(
     text: string,
     expression?: ExpressionId,
@@ -165,10 +188,15 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
         model?: string;
         expression?: ExpressionId;
         appearancePatch?: AppearancePatch;
+        alertCommand?: AlertCommand;
+        settingsCommand?: SettingsCommand;
+        groundingSources?: GroundingSource[];
+        searchQueries?: string[];
         provider?: AIProviderId;
         providerLabel?: string;
         fallbackFrom?: AIProviderId;
         fallbackNotice?: string;
+        usage?: TokenUsageSnapshot;
         error?: string;
       };
       if (data.error) {
@@ -188,15 +216,32 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       if (data.appearancePatch) {
         callbacks?.onAppearance?.(data.appearancePatch);
       }
+      if (data.alertCommand) {
+        callbacks?.onAlert?.(data.alertCommand);
+      }
+      if (data.settingsCommand) {
+        callbacks?.onSettings?.(data.settingsCommand);
+      }
+      if (data.groundingSources && data.groundingSources.length > 0) {
+        callbacks?.onGrounding?.({
+          groundingSources: data.groundingSources,
+          searchQueries: data.searchQueries,
+        });
+      }
       return {
         text: data.text ?? '',
         model: data.model,
         expression: data.expression,
         appearancePatch: data.appearancePatch,
+        alertCommand: data.alertCommand,
+        settingsCommand: data.settingsCommand,
+        groundingSources: data.groundingSources,
+        searchQueries: data.searchQueries,
         provider: data.provider,
         providerLabel: data.providerLabel,
         fallbackFrom: data.fallbackFrom,
         fallbackNotice: data.fallbackNotice,
+        usage: data.usage,
       };
     }
 
@@ -213,10 +258,15 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
     let resolvedModel: string | undefined;
     let resolvedExpression: ExpressionId | undefined;
     let resolvedAppearance: AppearancePatch | undefined;
+    let resolvedAlert: AlertCommand | undefined;
+    let resolvedSettings: SettingsCommand | undefined;
+    let resolvedGroundingSources: GroundingSource[] | undefined;
+    let resolvedSearchQueries: string[] | undefined;
     let resolvedProvider: AIProviderId | undefined;
     let resolvedProviderLabel: string | undefined;
     let resolvedFallbackFrom: AIProviderId | undefined;
     let resolvedFallbackNotice: string | undefined;
+    let resolvedUsage: TokenUsageSnapshot | undefined;
 
     while (true) {
       const { value, done } = await reader.read();
@@ -257,6 +307,19 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
           } else if (parsed.type === 'appearance' && parsed.appearancePatch) {
             resolvedAppearance = parsed.appearancePatch;
             callbacks?.onAppearance?.(parsed.appearancePatch);
+          } else if (parsed.type === 'alert' && parsed.alertCommand) {
+            resolvedAlert = parsed.alertCommand;
+            callbacks?.onAlert?.(parsed.alertCommand);
+          } else if (parsed.type === 'settings' && parsed.settingsCommand) {
+            resolvedSettings = parsed.settingsCommand;
+            callbacks?.onSettings?.(parsed.settingsCommand);
+          } else if (parsed.type === 'grounding' && parsed.groundingSources) {
+            resolvedGroundingSources = parsed.groundingSources;
+            resolvedSearchQueries = parsed.searchQueries;
+            callbacks?.onGrounding?.({
+              groundingSources: parsed.groundingSources,
+              searchQueries: parsed.searchQueries,
+            });
           } else if (parsed.type === 'delta' && parsed.text) {
             accumulated += parsed.text;
             callbacks?.onDelta?.(parsed.text);
@@ -272,6 +335,21 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
             if (parsed.appearancePatch) {
               resolvedAppearance = parsed.appearancePatch;
             }
+            if (parsed.alertCommand) {
+              resolvedAlert = parsed.alertCommand;
+            }
+            if (parsed.settingsCommand) {
+              resolvedSettings = parsed.settingsCommand;
+            }
+            if (parsed.groundingSources && parsed.groundingSources.length > 0) {
+              resolvedGroundingSources = parsed.groundingSources;
+            }
+            if (parsed.searchQueries && parsed.searchQueries.length > 0) {
+              resolvedSearchQueries = parsed.searchQueries;
+            }
+            if (parsed.usage) {
+              resolvedUsage = parsed.usage;
+            }
           } else if (parsed.type === 'error') {
             throw new Error(
               parsed.error || 'Ocorreu um erro durante a resposta da Mina.'
@@ -286,28 +364,48 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       model: resolvedModel,
       expression: resolvedExpression,
       appearancePatch: resolvedAppearance,
+      alertCommand: resolvedAlert,
+      settingsCommand: resolvedSettings,
+      groundingSources: resolvedGroundingSources,
+      searchQueries: resolvedSearchQueries,
       provider: resolvedProvider,
       providerLabel: resolvedProviderLabel,
       fallbackFrom: resolvedFallbackFrom,
       fallbackNotice: resolvedFallbackNotice,
+      usage: resolvedUsage,
     };
   }
 
   async transcribeAudio(
     audioBase64: string,
-    mimeType: string
-  ): Promise<{ text: string; model?: string }> {
+    mimeType: string,
+    options?: { autoFallback?: boolean }
+  ): Promise<{
+    text: string;
+    model?: string;
+    provider?: AIProviderId;
+    providerLabel?: string;
+    usage?: TokenUsageSnapshot;
+  }> {
     const response = await fetch('/api/transcribe', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ audioBase64, mimeType }),
+      body: JSON.stringify({
+        audioBase64,
+        mimeType,
+        providerId: this.id,
+        autoFallback: options?.autoFallback !== false,
+      }),
     });
 
     const data = (await response.json().catch(() => ({}))) as {
       text?: string;
       model?: string;
+      provider?: AIProviderId;
+      providerLabel?: string;
+      usage?: TokenUsageSnapshot;
       error?: string;
     };
 
@@ -320,6 +418,9 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
     return {
       text: (data.text ?? '').trim(),
       model: data.model,
+      provider: data.provider,
+      providerLabel: data.providerLabel,
+      usage: data.usage,
     };
   }
 
@@ -366,6 +467,7 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       providerLabel?: string;
       fallbackFrom?: AIProviderId;
       fallbackNotice?: string;
+      usage?: TokenUsageSnapshot;
       error?: string;
     };
 
@@ -383,6 +485,7 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       providerLabel: data.providerLabel,
       fallbackFrom: data.fallbackFrom,
       fallbackNotice: data.fallbackNotice,
+      usage: data.usage,
     };
   }
 }

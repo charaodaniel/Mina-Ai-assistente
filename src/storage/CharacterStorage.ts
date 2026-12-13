@@ -7,6 +7,7 @@ import type {
   CharacterScale,
   OutfitId,
   OutfitVariationId,
+  PoseMode,
   RendererEngineId,
   SkinId,
 } from '../types/mina';
@@ -23,13 +24,14 @@ const CHARACTER_STORAGE_KEYS = {
   position: 'mina.character.position',
   animationIntensity: 'mina.character.animationIntensity',
   expressionOverride: 'mina.character.expressionOverride',
+  poseMode: 'mina.character.poseMode',
 } as const;
 
 const LEGACY_APPEARANCE_KEY = 'mina_appearance_v1';
 const TOKYO_NIGHT_MIGRATION_KEY = 'mina.character.tokyo_night_migrated_v1';
 
 export const DEFAULT_CHARACTER_APPEARANCE: AppearanceSettings = {
-  outfitId: 'delicate',
+  outfitId: 'dia-a-dia',
   outfitVariationId: 'default',
   accessories: ['x-clips', 'cherry-blossom'],
   skinId: 'tokyo-night',
@@ -40,6 +42,7 @@ export const DEFAULT_CHARACTER_APPEARANCE: AppearanceSettings = {
   animationIntensity: 'normal',
   ambientMotion: true,
   expressionOverride: 'auto',
+  poseMode: 'auto',
 };
 
 function readKey(key: string): string | null {
@@ -70,6 +73,7 @@ export function loadCharacterAppearance(): AppearanceSettings {
     const positionRaw = readKey(CHARACTER_STORAGE_KEYS.position);
     const intensityRaw = readKey(CHARACTER_STORAGE_KEYS.animationIntensity);
     const exprRaw = readKey(CHARACTER_STORAGE_KEYS.expressionOverride);
+    const poseRaw = readKey(CHARACTER_STORAGE_KEYS.poseMode);
 
     const legacyRaw = readKey(LEGACY_APPEARANCE_KEY);
     const legacy = legacyRaw
@@ -116,6 +120,11 @@ export function loadCharacterAppearance(): AppearanceSettings {
         ? intensityRaw
         : (legacy.animationIntensity ?? 'normal');
 
+    const poseMode: PoseMode =
+      poseRaw === 'auto' || poseRaw === 'standard' || poseRaw === 'moment'
+        ? poseRaw
+        : (legacy.poseMode ?? 'auto');
+
     let resolvedSkinId = (skinRaw ??
       legacy.skinId ??
       DEFAULT_CHARACTER_APPEARANCE.skinId) as SkinId;
@@ -152,6 +161,7 @@ export function loadCharacterAppearance(): AppearanceSettings {
         (exprRaw as AppearanceSettings['expressionOverride']) ??
         legacy.expressionOverride ??
         'auto',
+      poseMode,
     };
 
     return wardrobeController.normalizeSelection(candidate);
@@ -180,5 +190,6 @@ export function saveCharacterAppearance(settings: AppearanceSettings): void {
     CHARACTER_STORAGE_KEYS.expressionOverride,
     settings.expressionOverride
   );
+  writeKey(CHARACTER_STORAGE_KEYS.poseMode, settings.poseMode ?? 'auto');
   writeKey(LEGACY_APPEARANCE_KEY, JSON.stringify(settings));
 }

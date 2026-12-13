@@ -10,15 +10,22 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { EXPRESSIONS_CATALOG } from '../core/expressionsManager';
 import { BubbleRenderer } from '../dialogue/BubbleRenderer';
 import { TypingIndicator } from '../dialogue/TypingIndicator';
-import type { ChatMessage, InteractionState } from '../types/mina';
+import type {
+  ChatMessage,
+  InteractionState,
+  PersonalityConciseness,
+  SpontaneousReaction,
+} from '../types/mina';
 
 interface FloatingDialogueOverlayProps {
   mode: 'bubble' | 'drawer';
   messages: ChatMessage[];
   interactionState: InteractionState;
   streamingMessageId: string | null;
+  spontaneousReaction?: SpontaneousReaction | null;
   errorMessage: string | null;
   voiceOutputError: string | null;
   infoNotice?: string | null;
@@ -33,13 +40,17 @@ interface FloatingDialogueOverlayProps {
   onRetry: () => Promise<void>;
   onClearConversation: () => void;
   onDismissError: () => void;
+  onDismissSpontaneousReaction?: () => void;
   onReplayVoiceMessage: (message: ChatMessage) => Promise<void>;
+  onOpenCodeMonitor?: (messageId: string) => void;
+  responseConciseness?: PersonalityConciseness;
+  onChangeConciseness?: (mode: PersonalityConciseness) => void;
 }
 
 const SUGGESTION_PROMPTS = [
-  'Oii Mina! Como está o seu quarto virtual hoje?',
-  'Me ajude a organizar três ideias para o meu dia.',
-  'Qual sentimento você está sentindo agora?',
+  'Oii Mina! No que você está trabalhando aí no seu quarto hoje?',
+  'Vamos trocar ideias sobre um projeto sem deixar o dia monótono?',
+  'Me diz com sinceridade: o que você acha do visual que está usando agora?',
 ];
 
 export function FloatingDialogueOverlay({
@@ -47,6 +58,7 @@ export function FloatingDialogueOverlay({
   messages,
   interactionState,
   streamingMessageId,
+  spontaneousReaction = null,
   errorMessage,
   voiceOutputError,
   infoNotice,
@@ -61,7 +73,11 @@ export function FloatingDialogueOverlay({
   onRetry,
   onClearConversation,
   onDismissError,
+  onDismissSpontaneousReaction,
   onReplayVoiceMessage,
+  onOpenCodeMonitor,
+  responseConciseness = 'natural',
+  onChangeConciseness,
 }: FloatingDialogueOverlayProps) {
   const [confirmingClear, setConfirmingClear] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -88,7 +104,10 @@ export function FloatingDialogueOverlay({
           : 'Diálogo minimizado';
 
     return (
-      <div className="mt-auto mb-1 flex w-full max-w-[420px] flex-col gap-2 self-center lg:self-start">
+      <div
+        data-mina-ui="true"
+        className="mt-auto mb-0.5 flex max-h-full min-h-0 w-full max-w-[420px] flex-col gap-1.5 sm:gap-2 self-center lg:self-start"
+      >
         {activeError && (
           <div
             role="alert"
@@ -138,6 +157,39 @@ export function FloatingDialogueOverlay({
             >
               <X className="h-3 w-3" aria-hidden="true" />
             </button>
+          </div>
+        )}
+
+        {spontaneousReaction && (
+          <div
+            key={spontaneousReaction.id}
+            role="status"
+            aria-live="polite"
+            className="mina-entrance flex items-start justify-between gap-2.5 rounded-2xl border border-[#F5A8D5]/45 bg-[#1B1136]/90 px-3.5 py-2.5 text-xs sm:text-[13px] text-[#F5F0FF] backdrop-blur-xl shadow-[0_10px_30px_rgba(245,168,213,0.16)]"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[#F5A8D5]">
+                <span>Mina</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {EXPRESSIONS_CATALOG[spontaneousReaction.expression]?.label ??
+                    'Espontânea'}
+                </span>
+              </div>
+              <p className="leading-relaxed text-[#F5F0FF]">
+                {spontaneousReaction.text}
+              </p>
+            </div>
+            {onDismissSpontaneousReaction && (
+              <button
+                type="button"
+                onClick={onDismissSpontaneousReaction}
+                aria-label="Fechar reação espontânea"
+                className="rounded p-0.5 text-[#C4A7FF]/80 hover:text-white shrink-0"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         )}
 
@@ -219,7 +271,7 @@ export function FloatingDialogueOverlay({
 
             <div
               ref={scrollRef}
-              className="mina-scroll max-h-[168px] sm:max-h-[210px] space-y-2.5 overflow-y-auto pr-1"
+              className="mina-scroll min-h-0 max-h-[min(156px,26dvh)] sm:max-h-[210px] space-y-2.5 overflow-y-auto pr-1"
             >
               {recentMessages.map((msg) => (
                 <BubbleRenderer
@@ -231,6 +283,7 @@ export function FloatingDialogueOverlay({
                   isSynthesizingVoice={isSynthesizingVoice}
                   isPlayingVoice={isPlayingVoice}
                   onReplayVoice={onReplayVoiceMessage}
+                  onOpenCodeMonitor={onOpenCodeMonitor}
                 />
               ))}
 
@@ -246,6 +299,7 @@ export function FloatingDialogueOverlay({
 
   return (
     <aside
+      data-mina-ui="true"
       aria-label="Conversa com a Mina"
       className="flex h-full min-h-0 w-full lg:max-w-[420px] xl:max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[#C4A7FF]/28 bg-[#130C28]/80 backdrop-blur-xl shadow-[0_18px_48px_rgba(8,5,18,0.65)]"
     >
@@ -311,6 +365,44 @@ export function FloatingDialogueOverlay({
         </div>
       </div>
 
+      {onChangeConciseness && (
+        <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[#C4A7FF]/12 bg-[#0F0922]/55 px-4 py-1.5">
+          <span className="text-[11px] text-[#C4A7FF]/80 whitespace-nowrap">
+            Jeito da resposta
+          </span>
+          <div
+            role="group"
+            aria-label="Jeito da resposta da Mina"
+            className="flex items-center gap-0.5 rounded-lg border border-[#C4A7FF]/18 bg-[#160E2E]/85 p-0.5"
+          >
+            {(
+              [
+                { id: 'short', label: 'Simples' },
+                { id: 'natural', label: 'Natural' },
+                { id: 'detailed', label: 'Detalhado' },
+              ] as const
+            ).map((opt) => {
+              const selected = responseConciseness === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeConciseness(opt.id)}
+                  aria-pressed={selected}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5A8D5] ${
+                    selected
+                      ? 'bg-[#8B5CF6] text-white'
+                      : 'text-[#C4A7FF]/80 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Mensagens */}
       <div
         ref={scrollRef}
@@ -325,6 +417,7 @@ export function FloatingDialogueOverlay({
             isSynthesizingVoice={isSynthesizingVoice}
             isPlayingVoice={isPlayingVoice}
             onReplayVoice={onReplayVoiceMessage}
+            onOpenCodeMonitor={onOpenCodeMonitor}
           />
         ))}
 

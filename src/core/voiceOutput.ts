@@ -12,6 +12,7 @@ import type {
 } from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
 import { synthesizeSpeechLocally } from './localVoiceEngine';
+import { recordUsageEvent } from './usageTracker';
 import { getVoicePitchHint, inferVoiceProvider } from './voiceCatalog';
 
 export interface UseVoiceOutputOptions {
@@ -228,16 +229,23 @@ export function useVoiceOutput({
   }, []);
 
   const playBrowserSpeechFallback = useCallback(
-    (text: string, targetVoice: VoiceName): boolean => {
+    (
+      text: string,
+      targetVoice: VoiceName,
+      allowDeviceFallback = false,
+      expression?: ExpressionId
+    ): boolean => {
       if (
-        avoidBrowserNarrator ||
+        (avoidBrowserNarrator && !allowDeviceFallback) ||
         typeof window === 'undefined' ||
         !('speechSynthesis' in window)
       ) {
         return false;
       }
 
-      const picked = pickPtBrYouthfulVoice(avoidBrowserNarrator);
+      const picked = pickPtBrYouthfulVoice(
+        allowDeviceFallback ? false : avoidBrowserNarrator
+      );
       if (!picked) {
         return false;
       }
@@ -247,8 +255,45 @@ export function useVoiceOutput({
         const utterance = new SpeechSynthesisUtterance(text);
         utterance.lang = 'pt-BR';
         utterance.voice = picked;
-        utterance.pitch = getVoicePitchHint(targetVoice);
-        utterance.rate = 1.04;
+        let pitchOffset = 0;
+        let rateVal = 1.04;
+        switch (expression) {
+          case 'excited':
+          case 'surprised':
+            pitchOffset = 0.08;
+            rateVal = 1.12;
+            break;
+          case 'happy':
+          case 'smiling':
+            pitchOffset = 0.04;
+            rateVal = 1.07;
+            break;
+          case 'curious':
+            pitchOffset = 0.05;
+            rateVal = 1.04;
+            break;
+          case 'shy':
+          case 'affectionate':
+            pitchOffset = -0.02;
+            rateVal = 0.97;
+            break;
+          case 'sad':
+          case 'sleepy':
+            pitchOffset = -0.06;
+            rateVal = 0.92;
+            break;
+          case 'angry':
+            pitchOffset = 0.02;
+            rateVal = 1.08;
+            break;
+          default:
+            break;
+        }
+        utterance.pitch = Math.max(
+          0.7,
+          Math.min(1.5, getVoicePitchHint(targetVoice) + pitchOffset)
+        );
+        utterance.rate = rateVal;
         utterance.volume = volumeRef.current;
 
         let step = 0;
@@ -279,6 +324,14 @@ export function useVoiceOutput({
         setIsPlaying(true);
         onSpeakingChange?.(true);
         window.speechSynthesis.speak(utterance);
+        recordUsageEvent({
+          category: 'voice',
+          provider: 'browser',
+          providerLabel: 'Narrador do navegador',
+          model: picked.name,
+          apiRequests: 0,
+          detail: `Voz ${targetVoice}`,
+        });
         return true;
       } catch {
         return false;
@@ -350,18 +403,45 @@ export function useVoiceOutput({
         if (result.fallbackNotice) {
           onProviderNotice?.(result.fallbackNotice);
         }
+        const usedProvider = result.provider ?? cloudProviderId;
+        const usedProviderLabel =
+          result.providerLabel ?? getClientProvider(usedProvider).label;
+        const estPrompt = Math.max(1, Math.ceil(trimmed.length / 4));
+        recordUsageEvent({
+          category: 'voice',
+          provider: usedProvider,
+          providerLabel: usedProviderLabel,
+          model: result.model,
+          apiRequests: 1,
+          usage: result.usage ?? {
+            promptTokens: estPrompt,
+            completionTokens: 0,
+            totalTokens: estPrompt,
+            estimated: true,
+          },
+          detail: `Voz ${targetVoice}`,
+        });
         return `data:${result.mimeType};base64,${result.audioBase64}`;
       };
 
       const synthesizeLocalUrl = async (): Promise<string> => {
         const { objectUrl } = await synthesizeSpeechLocally(trimmed, {
           voiceName: targetVoice,
+          expression,
           signal: controller.signal,
           onStatus: (status) => {
             if (!controller.signal.aborted && reqId === requestIdRef.current) {
               onProviderNotice?.(status);
             }
           },
+        });
+        recordUsageEvent({
+          category: 'voice',
+          provider: 'local',
+          providerLabel: 'Voz Neural Local',
+          model: 'supertonic-tts-2-onnx',
+          apiRequests: 0,
+          detail: `Voz ${targetVoice}`,
         });
         return objectUrl;
       };
@@ -375,17 +455,16 @@ export function useVoiceOutput({
             try {
               audioUrl = await synthesizeLocalUrl();
             } catch (localErr) {
-              if (
-                controller.signal.aborted ||
-                reqId !== requestIdRef.current ||
-                !autoFallbackEnabled
-              ) {
+              if (controller.signal.aborted || reqId !== requestIdRef.current) {
                 throw localErr;
               }
-              onProviderNotice?.(
-                'Voz neural local indisponível — usando voz em nuvem.'
-              );
-              audioUrl = await synthesizeCloudUrl(providerId, true);
+              if (playBrowserSpeechFallback(trimmed, targetVoice, true, expression)) {
+                onProviderNotice?.(
+                  'Voz neural local indisponível — usando voz local do dispositivo (0 req).'
+                );
+                return;
+              }
+              throw localErr;
             }
           } else {
             try {
@@ -465,7 +544,7 @@ export function useVoiceOutput({
 
         if (
           shouldFallbackToBrowserSpeech(message) &&
-          playBrowserSpeechFallback(trimmed, targetVoice)
+          playBrowserSpeechFallback(trimmed, targetVoice, false, expression)
         ) {
           return;
         }

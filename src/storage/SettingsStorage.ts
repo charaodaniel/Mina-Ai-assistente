@@ -19,6 +19,20 @@ const SETTINGS_STORAGE_KEYS = {
 
 const LEGACY_SETTINGS_KEY = 'mina_settings_v1';
 const FAST_MODEL_MIGRATION_KEY = 'mina.settings.fast_model_migrated_v1';
+const STT_MODE_MIGRATION_KEY = 'mina.settings.stt_mode_v2';
+
+function supportsBrowserSpeechRecognition(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
+}
+
+function getDefaultSttMode(): SttMode {
+  return supportsBrowserSpeechRecognition() ? 'browser' : 'cloud';
+}
 
 export const DEFAULT_PERSONALITY: PersonalityConfig = {
   temperament: 'warm',
@@ -36,7 +50,7 @@ export const DEFAULT_RUNTIME_SETTINGS: AppSettings = {
   modelId: 'gemini-3.1-flash-lite',
   streamingEnabled: true,
   autoSendVoice: true,
-  sttMode: 'local-whisper',
+  sttMode: getDefaultSttMode(),
   wakeWordEnabled: true,
   voiceReplyEnabled: true,
   voiceProvider: 'auto',
@@ -48,6 +62,7 @@ export const DEFAULT_RUNTIME_SETTINGS: AppSettings = {
   persistenceEnabled: true,
   selfVisionEnabled: true,
   dailyAutoLook: false,
+  webSearchEnabled: true,
   reducedMotion:
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
@@ -137,12 +152,19 @@ export function loadStoredSettings(): AppSettings {
         ? parsed.voiceProvider
         : DEFAULT_RUNTIME_SETTINGS.voiceProvider;
 
-    const validSttMode: SttMode =
+    let validSttMode: SttMode =
       parsed.sttMode === 'local-whisper' ||
       parsed.sttMode === 'browser' ||
       parsed.sttMode === 'cloud'
         ? parsed.sttMode
         : DEFAULT_RUNTIME_SETTINGS.sttMode;
+
+    if (readKey(STT_MODE_MIGRATION_KEY) !== '1') {
+      if (validSttMode === 'local-whisper') {
+        validSttMode = getDefaultSttMode();
+      }
+      writeKey(STT_MODE_MIGRATION_KEY, '1');
+    }
 
     const rawVoiceName = parsedChat.voiceName ?? parsed.voiceName;
 
@@ -203,6 +225,10 @@ export function loadStoredSettings(): AppSettings {
         typeof parsed.dailyAutoLook === 'boolean'
           ? parsed.dailyAutoLook
           : DEFAULT_RUNTIME_SETTINGS.dailyAutoLook,
+      webSearchEnabled:
+        typeof parsed.webSearchEnabled === 'boolean'
+          ? parsed.webSearchEnabled
+          : DEFAULT_RUNTIME_SETTINGS.webSearchEnabled,
       reducedMotion:
         reducedRaw === 'true'
           ? true

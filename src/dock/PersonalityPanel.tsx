@@ -54,9 +54,9 @@ const CONCISENESS_OPTIONS: Array<{
   id: PersonalityConciseness;
   label: string;
 }> = [
-  { id: 'short', label: 'Respostas curtas' },
-  { id: 'natural', label: 'Naturais' },
-  { id: 'detailed', label: 'Detalhadas' },
+  { id: 'short', label: 'Simples' },
+  { id: 'natural', label: 'Proporcional' },
+  { id: 'detailed', label: 'Detalhada' },
 ];
 
 export function PersonalityPanel({
@@ -92,8 +92,8 @@ export function PersonalityPanel({
         </button>
       </div>
 
-      {/* Ficha estruturada da personagem */}
-      <section className="rounded-2xl border border-[#C4A7FF]/16 bg-[#120D24]/80 p-4 space-y-3">
+      {/* Ficha estruturada da personagem 2.0 */}
+      <section className="rounded-2xl border border-[#C4A7FF]/16 bg-[#120D24]/80 p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <span className="font-display text-base font-semibold text-[#F5F0FF]">
@@ -105,31 +105,78 @@ export function PersonalityPanel({
           </div>
           <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#C4A7FF]">
             <Sparkles className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
-            Ficha ativa
+            {profile.version}
           </span>
         </div>
 
-        <p className="text-xs leading-relaxed text-[#E5DAFF]/88">
+        <p className="text-xs leading-relaxed text-[#E5DAFF]/90">
           {profile.personalitySummary}
         </p>
-        <p className="text-xs leading-relaxed text-[#C4A7FF]/75">
-          {profile.backstory}
-        </p>
 
-        <div className="pt-1">
-          <p className="text-[11px] font-medium text-[#E5DAFF]/90">
-            Traços e preferências canônicas
-          </p>
-          <ul className="mt-1.5 space-y-1 text-xs text-[#C4A7FF]/75">
-            {profile.preferences.map((pref) => (
-              <li key={pref} className="flex items-start gap-2">
-                <span aria-hidden="true" className="text-[#F5A8D5]">
-                  ·
-                </span>
-                <span>{pref}</span>
-              </li>
-            ))}
-          </ul>
+        <div className="space-y-1.5 text-xs leading-relaxed text-[#C4A7FF]/78">
+          <p>{profile.backstory}</p>
+          <p>{profile.worldSummary}</p>
+        </div>
+
+        <div className="grid gap-2.5 sm:grid-cols-3 pt-1 border-t border-[#C4A7FF]/10">
+          {profile.personalityPillars.map((pillar) => (
+            <div key={pillar.title} className="space-y-1">
+              <p className="text-[11px] font-semibold text-[#E5DAFF]">
+                {pillar.title}
+              </p>
+              <ul className="space-y-0.5 text-[11px] text-[#C4A7FF]/75">
+                {pillar.traits.map((trait) => (
+                  <li key={trait} className="flex items-start gap-1.5">
+                    <span aria-hidden="true" className="text-[#F5A8D5]">
+                      ·
+                    </span>
+                    <span>{trait}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 border-t border-[#C4A7FF]/10 pt-2.5">
+          <div>
+            <p className="text-[11px] font-medium text-[#E5DAFF]/90">
+              Cotidiano e projetos
+            </p>
+            <ul className="mt-1 space-y-1 text-xs text-[#C4A7FF]/75">
+              {profile.dailyRoutine.map((item) => (
+                <li key={item} className="flex items-start gap-1.5">
+                  <span aria-hidden="true" className="text-[#F5A8D5]">
+                    ·
+                  </span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="space-y-2">
+            <div>
+              <p className="text-[11px] font-medium text-[#E5DAFF]/90">
+                Gostos principais
+              </p>
+              <ul className="mt-1 space-y-1 text-xs text-[#C4A7FF]/75">
+                {profile.preferences.map((pref) => (
+                  <li key={pref} className="flex items-start gap-1.5">
+                    <span aria-hidden="true" className="text-[#F5A8D5]">
+                      ·
+                    </span>
+                    <span>{pref}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-[#C4A7FF]/65">
+              <span className="font-medium text-[#E5DAFF]/80">Em aberto:</span>{' '}
+              {profile.originNote}
+            </p>
+          </div>
         </div>
       </section>
 

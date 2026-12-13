@@ -207,8 +207,7 @@ function encodeFloat32MonoWav(samples: Float32Array, sampleRate: number): ArrayB
 
 function sanitizeForPtTag(text: string): string {
   return text
-    .replace(/\[\[mood:[a-z]+\]\]/gi, '')
-    .replace(/\[\[appearance:[^\]]*\]\]/gi, '')
+    .replace(/\[\[(mood|look|alert|appearance):[^\]]*\]\]/gi, '')
     .replace(/[<>]/g, ' ')
     .replace(/[*_`#]+/g, '')
     .replace(/\s+/g, ' ')
@@ -261,7 +260,7 @@ self.addEventListener(
 
         const output = await synthesizer(taggedText, {
           speaker_embeddings: speakerEmbeddings,
-          num_inference_steps: 6,
+          num_inference_steps: 5,
           speed,
         });
 

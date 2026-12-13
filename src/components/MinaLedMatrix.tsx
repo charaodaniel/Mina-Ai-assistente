@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react';
 import type { LipSyncMouthState } from '../lip-sync/LipSyncEngine';
-import type { ExpressionId, InteractionState } from '../types/mina';
+import type {
+  ExpressionId,
+  InteractionState,
+  ListeningMicroState,
+  TouchImpulse,
+} from '../types/mina';
 
 interface MinaLedMatrixProps {
   expression: ExpressionId;
@@ -8,6 +13,10 @@ interface MinaLedMatrixProps {
   ambientMotion: boolean;
   speechAmplitude?: number;
   mouthState?: LipSyncMouthState;
+  listeningMicroState?: ListeningMicroState;
+  listeningSideBias?: -1 | 1;
+  listeningAudioLevel?: number;
+  touchImpulse?: TouchImpulse | null;
 }
 
 const GRID_W = 64;
@@ -31,6 +40,10 @@ export function MinaLedMatrix({
   ambientMotion,
   speechAmplitude = 0,
   mouthState = 'closed',
+  listeningMicroState = 'attentive-focus',
+  listeningSideBias = 1,
+  listeningAudioLevel = 0,
+  touchImpulse = null,
 }: MinaLedMatrixProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef({ x: 0, y: 0 });
@@ -40,12 +53,20 @@ export function MinaLedMatrix({
   const motionRef = useRef(ambientMotion);
   const amplitudeRef = useRef(speechAmplitude);
   const mouthRef = useRef(mouthState);
+  const listenMicroRef = useRef(listeningMicroState);
+  const listenSideRef = useRef(listeningSideBias);
+  const listenAudioRef = useRef(listeningAudioLevel);
+  const touchImpulseRef = useRef(touchImpulse);
 
   expressionRef.current = expression;
   interactionRef.current = interactionState;
   motionRef.current = ambientMotion;
   amplitudeRef.current = speechAmplitude;
   mouthRef.current = mouthState;
+  listenMicroRef.current = listeningMicroState;
+  listenSideRef.current = listeningSideBias;
+  listenAudioRef.current = listeningAudioLevel;
+  touchImpulseRef.current = touchImpulse;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -61,6 +82,8 @@ export function MinaLedMatrix({
     let blink = 0;
     let nextBlink = 160;
     let rafId = 0;
+    let lastTouchId = -1;
+    let touchActiveUntilFrame = -1;
 
     let grid: Array<Array<string | null>> = [];
 
@@ -171,9 +194,15 @@ export function MinaLedMatrix({
       pixel(cx + offsetX + 1, cy + offsetY + 2, 'pink');
     };
 
-    const drawMouth = (expr: ExpressionId, state: InteractionState, f: number) => {
+    const drawMouth = (
+      expr: ExpressionId,
+      state: InteractionState,
+      f: number,
+      listenMicro: ListeningMicroState,
+      yOffset = 0
+    ) => {
       const x = 32;
-      const y = 34;
+      const y = 34 + yOffset;
 
       if (state === 'speaking') {
         const amp = amplitudeRef.current;
@@ -193,6 +222,27 @@ export function MinaLedMatrix({
         }
         if (Math.floor(f / 10) % 2 === 0) {
           ellipse(x, y + 1, 3, 2, 'pink');
+          return;
+        }
+      }
+
+      if (state === 'listening') {
+        if (listenMicro === 'warm-reassure' || listenMicro === 'empathetic-lean') {
+          line(x - 4, y - 1, x, y + 2, 'pink');
+          line(x, y + 2, x + 4, y - 1, 'pink');
+          return;
+        }
+        if (listenMicro === 'curious-head-tilt') {
+          ellipse(x, y + 1, 1, 2, 'pink');
+          return;
+        }
+        if (listenMicro === 'thoughtful-pause') {
+          line(x - 2, y, x + 2, y, 'pink');
+          return;
+        }
+        if (listenMicro === 'soft-nod') {
+          line(x - 3, y, x, y + 2, 'pink');
+          line(x, y + 2, x + 3, y, 'pink');
           return;
         }
       }
@@ -226,56 +276,140 @@ export function MinaLedMatrix({
     const renderFrame = () => {
       const expr = expressionRef.current;
       const state = interactionRef.current;
+      const listenMicro = listenMicroRef.current;
+      const listenSide = listenSideRef.current;
+      const listenAudio = listenAudioRef.current;
+      const isListening = state === 'listening';
 
       createGrid();
 
-      const closed = blink > 0;
-      const eyeY = expr === 'sleepy' ? 25 : 23;
+      const currentTouch = touchImpulseRef.current;
+      if (currentTouch && currentTouch.id !== lastTouchId) {
+        lastTouchId = currentTouch.id;
+        touchActiveUntilFrame = frame + 52;
+      }
+      const touchReacting =
+        currentTouch !== null && frame <= touchActiveUntilFrame;
+      const touchFramesElapsed = currentTouch
+        ? Math.max(0, 52 - (touchActiveUntilFrame - frame))
+        : 99;
 
-      if (expr !== 'sleepy') {
-        if (expr === 'curious') {
-          line(17, 12, 22, 10, 'pink');
-          line(42, 12, 47, 12, 'pink');
-        } else if (expr === 'angry') {
-          line(17, 11, 23, 14, 'pink');
-          line(41, 14, 47, 11, 'pink');
-        } else if (expr === 'sad' || expr === 'shy') {
-          line(17, 13, 22, 11, 'pink');
-          line(42, 11, 47, 13, 'pink');
-        } else if (expr === 'thoughtful') {
-          line(17, 12, 22, 12, 'pink');
-          line(42, 11, 47, 10, 'pink');
+      const touchClosedAffection =
+        touchReacting &&
+        (currentTouch?.region === 'head' || currentTouch?.region === 'hair') &&
+        touchFramesElapsed < 40;
+      const touchWinkFace =
+        touchReacting &&
+        currentTouch?.region === 'face' &&
+        touchFramesElapsed < 14;
+      const touchEyeExpr: ExpressionId =
+        touchReacting && currentTouch?.region === 'face'
+          ? 'shy'
+          : touchClosedAffection
+            ? 'happy'
+            : expr;
+
+      const closed = blink > 0 || touchClosedAffection;
+      const nodShiftY =
+        isListening && listenMicro === 'soft-nod' && motionRef.current && !prefersReducedMotion
+          ? Math.sin(frame * 0.19) > 0.45
+            ? 1
+            : 0
+          : 0;
+      const tiltLeftY =
+        isListening && listenMicro === 'curious-head-tilt'
+          ? listenSide < 0
+            ? -1
+            : 1
+          : 0;
+      const tiltRightY = -tiltLeftY;
+
+      const baseEyeY = touchEyeExpr === 'sleepy' ? 25 : 23;
+      const leftEyeY = baseEyeY + nodShiftY + tiltLeftY;
+      const rightEyeY = baseEyeY + nodShiftY + tiltRightY;
+
+      if (touchEyeExpr !== 'sleepy') {
+        if (isListening && listenMicro === 'curious-head-tilt') {
+          if (listenSide > 0) {
+            line(17, 10 + nodShiftY, 22, 9 + nodShiftY, 'pink');
+            line(42, 13 + nodShiftY, 47, 13 + nodShiftY, 'pink');
+          } else {
+            line(17, 13 + nodShiftY, 22, 13 + nodShiftY, 'pink');
+            line(42, 9 + nodShiftY, 47, 10 + nodShiftY, 'pink');
+          }
+        } else if (isListening && listenMicro === 'empathetic-lean') {
+          line(17, 13 + nodShiftY, 22, 11 + nodShiftY, 'pink');
+          line(42, 11 + nodShiftY, 47, 13 + nodShiftY, 'pink');
+        } else if (isListening && listenMicro === 'thoughtful-pause') {
+          line(17, 12 + nodShiftY, 22, 11 + nodShiftY, 'pink');
+          line(42, 10 + nodShiftY, 47, 10 + nodShiftY, 'pink');
+        } else if (touchEyeExpr === 'curious') {
+          line(17, 12 + nodShiftY, 22, 10 + nodShiftY, 'pink');
+          line(42, 12 + nodShiftY, 47, 12 + nodShiftY, 'pink');
+        } else if (touchEyeExpr === 'angry') {
+          line(17, 11 + nodShiftY, 23, 14 + nodShiftY, 'pink');
+          line(41, 14 + nodShiftY, 47, 11 + nodShiftY, 'pink');
+        } else if (touchEyeExpr === 'sad' || touchEyeExpr === 'shy') {
+          line(17, 13 + nodShiftY, 22, 11 + nodShiftY, 'pink');
+          line(42, 11 + nodShiftY, 47, 13 + nodShiftY, 'pink');
+        } else if (touchEyeExpr === 'thoughtful') {
+          line(17, 12 + nodShiftY, 22, 12 + nodShiftY, 'pink');
+          line(42, 11 + nodShiftY, 47, 10 + nodShiftY, 'pink');
         } else {
-          line(17, 12, 22, 12, 'pink');
-          line(42, 12, 47, 12, 'pink');
+          line(17, 12 + nodShiftY, 22, 12 + nodShiftY, 'pink');
+          line(42, 12 + nodShiftY, 47, 12 + nodShiftY, 'pink');
         }
       }
 
       const lookX =
-        state === 'thinking'
-          ? Math.sin(frame * 0.06) * 1.8
-          : eyeOffsetRef.current.x;
-      const lookY = state === 'thinking' ? -1.4 : eyeOffsetRef.current.y;
+        touchReacting &&
+        currentTouch &&
+        (currentTouch.region === 'empty' || currentTouch.region === 'ui')
+          ? Math.max(-2, Math.min(2, (currentTouch.u - 0.5) * 4))
+          : state === 'thinking'
+            ? Math.sin(frame * 0.06) * 1.8
+            : isListening && listenMicro === 'thoughtful-pause'
+              ? listenSide * 1.35
+              : isListening && listenMicro === 'attentive-focus'
+                ? eyeOffsetRef.current.x * 0.4
+                : eyeOffsetRef.current.x;
+      const lookY =
+        touchReacting &&
+        currentTouch &&
+        (currentTouch.region === 'empty' || currentTouch.region === 'ui')
+          ? Math.max(-2, Math.min(2, (currentTouch.v - 0.5) * 3.2))
+          : state === 'thinking'
+            ? -1.4
+            : isListening && listenMicro === 'thoughtful-pause'
+              ? -1.1
+              : eyeOffsetRef.current.y;
 
-      drawEye(20, eyeY, lookX, lookY, closed, expr);
-      drawEye(44, eyeY, lookX, lookY, closed, expr);
+      drawEye(20, leftEyeY, lookX, lookY, closed || touchWinkFace, touchEyeExpr);
+      drawEye(44, rightEyeY, lookX, lookY, closed, touchEyeExpr);
 
       const blushWidth =
-        expr === 'shy' || expr === 'affectionate' ? 6 : 4;
+        touchEyeExpr === 'shy' ||
+        touchEyeExpr === 'affectionate' ||
+        touchReacting ||
+        (isListening &&
+          (listenMicro === 'empathetic-lean' || listenMicro === 'warm-reassure'))
+          ? 6
+          : 4;
       for (let i = 0; i < blushWidth; i += 1) {
-        pixel(11 + i, 30, 'pink');
-        pixel(53 - blushWidth + i, 30, 'pink');
+        pixel(11 + i, 30 + nodShiftY + tiltLeftY, 'pink');
+        pixel(53 - blushWidth + i, 30 + nodShiftY + tiltRightY, 'pink');
       }
 
       if (!closed) {
-        drawMouth(expr, state, frame);
+        drawMouth(expr, state, frame, listenMicro, nodShiftY);
       }
 
       if (
         expr === 'happy' ||
         expr === 'smiling' ||
         expr === 'excited' ||
-        expr === 'affectionate'
+        expr === 'affectionate' ||
+        (isListening && listenMicro === 'warm-reassure')
       ) {
         pixel(8, 17, 'blue');
         pixel(55, 17, 'blue');
@@ -297,6 +431,16 @@ export function MinaLedMatrix({
       if (state === 'thinking') {
         const dotIdx = Math.floor(frame / 18) % 3;
         pixel(54 + dotIdx * 3, 10, 'blue');
+      } else if (isListening) {
+        // Indicador minimalista de escuta atenta reativo ao áudio
+        const pulse = 0.35 + 0.3 * Math.sin(frame * 0.14);
+        const level = Math.max(pulse, Math.min(1, listenAudio * 1.4));
+        const h1 = level > 0.25 ? 2 : 1;
+        const h2 = level > 0.5 ? 3 : level > 0.2 ? 2 : 1;
+        const h3 = level > 0.65 ? 2 : 1;
+        line(55, 11 - h1, 55, 11, 'blue');
+        line(57, 11 - h2, 57, 11, 'pink');
+        line(59, 11 - h3, 59, 11, 'blue');
       }
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);

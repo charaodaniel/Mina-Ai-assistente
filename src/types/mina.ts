@@ -3,18 +3,38 @@ export type AssistantMode = 'daily' | 'roleplay';
 export type CharacterId = 'mina';
 
 export type OutfitId =
+  | 'trabalho'
+  | 'dia-a-dia'
+  | 'noite'
+  | 'dormir'
   | 'delicate'
   | 'delicate-full'
   | 'delicate-concept'
   | 'futuristic'
-  | 'futuristic-combat'
   | 'led-matrix';
 
 export type OutfitVariationId = 'default' | 'relaxed' | 'stage';
 
 export type AccessoryId = 'x-clips' | 'cherry-blossom' | 'holo-ribbon';
 
-export type SkinId = 'base' | 'sakura-night' | 'cyber-violet' | 'tokyo-night';
+export type SkinId =
+  | 'quarto'
+  | 'escritorio'
+  | 'sala'
+  | 'cozinha'
+  | 'varanda'
+  | 'cidade'
+  | 'tokyo-night'
+  | 'base'
+  | 'sakura-night'
+  | 'cyber-violet';
+
+export type TimeLightingMode =
+  | 'auto'
+  | 'morning'
+  | 'afternoon'
+  | 'night'
+  | 'late-night';
 
 export type RendererEngineId = '2d' | 'live2d' | '3d';
 
@@ -25,6 +45,8 @@ export type CharacterScale = 'compact' | 'normal' | 'large';
 export type CharacterPosition = 'left' | 'center' | 'right';
 
 export type AnimationIntensity = 'subtle' | 'normal' | 'expressive';
+
+export type PoseMode = 'auto' | 'standard' | 'moment';
 
 export type ExpressionId =
   | 'normal'
@@ -48,6 +70,70 @@ export type CharacterAnimationState =
   | 'reaction'
   | 'transition';
 
+export type IdleBodyState =
+  | 'relaxed-stance'
+  | 'look-around'
+  | 'weight-shift-step'
+  | 'deep-stretch'
+  | 'curious-lean'
+  | 'playful-tap'
+  | 'calm-rest';
+
+export type ListeningMicroState =
+  | 'attentive-focus'
+  | 'curious-head-tilt'
+  | 'soft-nod'
+  | 'empathetic-lean'
+  | 'thoughtful-pause'
+  | 'warm-reassure';
+
+export type TouchRegion =
+  | 'empty'
+  | 'hair'
+  | 'face'
+  | 'head'
+  | 'shoulders'
+  | 'body'
+  | 'other'
+  | 'ui';
+
+export type InteractiveUiContext =
+  | 'outfit'
+  | 'voice'
+  | 'mic'
+  | 'code'
+  | 'appearance'
+  | 'expressions'
+  | 'personality'
+  | 'memory'
+  | 'activities'
+  | 'history'
+  | 'usage'
+  | 'settings'
+  | 'chat'
+  | 'general';
+
+export interface TouchImpulse {
+  id: number;
+  region: TouchRegion;
+  u: number;
+  v: number;
+  clientX: number;
+  clientY: number;
+  timestamp: number;
+}
+
+export interface SpontaneousReaction {
+  id: string;
+  region: TouchRegion;
+  expression: ExpressionId;
+  animation: CharacterAnimationState;
+  text: string;
+  timestamp: number;
+  durationMs: number;
+  streakCount: number;
+}
+
 export type InteractionState =
   | 'idle'
   | 'listening'
@@ -66,12 +152,14 @@ export type SystemEventName =
 export type NavigationSection =
   | 'home'
   | 'chat'
+  | 'code'
   | 'appearance'
   | 'expressions'
   | 'personality'
   | 'memory'
   | 'activities'
   | 'history'
+  | 'usage'
   | 'settings';
 
 export type AIProviderId =
@@ -107,6 +195,11 @@ export interface MemoryFact {
   createdAt: number;
 }
 
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -114,6 +207,8 @@ export interface ChatMessage {
   timestamp: number;
   mode: AssistantMode;
   expressionHint?: ExpressionId;
+  groundingSources?: GroundingSource[];
+  searchQueries?: string[];
   error?: boolean;
 }
 
@@ -130,6 +225,7 @@ export interface AppearanceSettings {
   outfitVariationId: OutfitVariationId;
   accessories: AccessoryId[];
   skinId: SkinId;
+  lightingMode?: TimeLightingMode;
   rendererEngine: RendererEngineId;
   framing: 'full' | 'portrait';
   characterScale: CharacterScale;
@@ -137,6 +233,7 @@ export interface AppearanceSettings {
   animationIntensity: AnimationIntensity;
   ambientMotion: boolean;
   expressionOverride: ExpressionId | 'auto';
+  poseMode?: PoseMode;
 }
 
 export type GeminiVoiceName =
@@ -218,6 +315,7 @@ export interface AppSettings {
   persistenceEnabled: boolean;
   selfVisionEnabled: boolean;
   dailyAutoLook: boolean;
+  webSearchEnabled: boolean;
   reducedMotion: boolean;
   characterQuality: CharacterQuality;
   personality: PersonalityConfig;
@@ -253,6 +351,97 @@ export interface AppearancePatch {
   framing?: 'full' | 'portrait';
 }
 
+export type UsageCategory = 'chat' | 'voice' | 'transcription';
+
+export type UsageSourceId = AIProviderId | 'local' | 'browser';
+
+export interface TokenUsageSnapshot {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimated?: boolean;
+}
+
+export interface ApiUsageEntry {
+  id: string;
+  timestamp: number;
+  category: UsageCategory;
+  provider: UsageSourceId;
+  providerLabel: string;
+  model?: string;
+  apiRequests: number;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  estimated?: boolean;
+  detail?: string;
+}
+
+export type UsageAlertMetric = 'tokens' | 'requests';
+
+export type UsageAlertScope = 'session' | 'allTime';
+
+export interface UsageBudgetConfig {
+  enabled: boolean;
+  metric: UsageAlertMetric;
+  scope: UsageAlertScope;
+  limit: number;
+  thresholdPercent: number;
+  browserNotificationsEnabled: boolean;
+  speakAlertsEnabled: boolean;
+}
+
+export interface AlertCommand {
+  notify?: 'usage' | 'custom';
+  title?: string;
+  message?: string;
+  enabled?: boolean;
+  percent?: number;
+  limit?: number;
+  metric?: UsageAlertMetric;
+  scope?: UsageAlertScope;
+}
+
+export interface SettingsCommand {
+  voiceReplyEnabled?: boolean;
+  voiceMode?: 'local' | 'cloud';
+  voiceName?: VoiceName;
+  voiceVolume?: number;
+  localVoiceFallbackEnabled?: boolean;
+  avoidBrowserNarrator?: boolean;
+  autoSendVoice?: boolean;
+  wakeWordEnabled?: boolean;
+  sttMode?: SttMode;
+  memoryEnabled?: boolean;
+  persistenceEnabled?: boolean;
+  selfVisionEnabled?: boolean;
+  dailyAutoLook?: boolean;
+  webSearchEnabled?: boolean;
+  streamingEnabled?: boolean;
+  autoFallbackEnabled?: boolean;
+  activeProvider?: AIProviderId;
+  characterQuality?: CharacterQuality;
+  reducedMotion?: boolean;
+  ambientMotion?: boolean;
+  lightingMode?: TimeLightingMode;
+  poseMode?: PoseMode;
+  temperament?: PersonalityTemperament;
+  formality?: PersonalityFormality;
+  conciseness?: PersonalityConciseness;
+  openSection?: NavigationSection;
+}
+
+export interface MinaNotification {
+  id: string;
+  title: string;
+  body: string;
+  category: 'usage' | 'alert' | 'info';
+  severity: 'info' | 'warning';
+  timestamp: number;
+  read: boolean;
+  percentage?: number;
+}
+
 export interface ChatRequestPayload {
   message: string;
   history: Array<{
@@ -264,22 +453,41 @@ export interface ChatRequestPayload {
   autoFallback?: boolean;
   modelId?: string;
   stream?: boolean;
+  webSearchEnabled?: boolean;
+  localDateTime?: string;
   personality?: PersonalityConfig;
   memoryFacts?: string[];
+  conversationRecallContext?: string;
+  capabilitiesContext?: string;
   screenContext?: ScreenPerceptionContext;
   visualSnapshot?: VisualSnapshot;
+  usageSummary?: string;
 }
 
 export interface ChatStreamChunk {
-  type: 'delta' | 'sentiment' | 'appearance' | 'provider' | 'done' | 'error';
+  type:
+    | 'delta'
+    | 'sentiment'
+    | 'appearance'
+    | 'alert'
+    | 'settings'
+    | 'grounding'
+    | 'provider'
+    | 'done'
+    | 'error';
   text?: string;
   expression?: ExpressionId;
   appearancePatch?: AppearancePatch;
+  alertCommand?: AlertCommand;
+  settingsCommand?: SettingsCommand;
+  groundingSources?: GroundingSource[];
+  searchQueries?: string[];
   provider?: AIProviderId;
   providerLabel?: string;
   fallbackFrom?: AIProviderId;
   fallbackNotice?: string;
   model?: string;
+  usage?: TokenUsageSnapshot;
   error?: string;
   code?: string;
 }

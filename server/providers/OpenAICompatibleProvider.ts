@@ -1,19 +1,27 @@
 import type {
   AIProviderId,
+  AlertCommand,
   AppearancePatch,
   ExpressionId,
+  SettingsCommand,
+  TokenUsageSnapshot,
 } from '../../src/types/mina.ts';
 import {
   resolveModelForProvider,
   resolveVoiceIdForProvider,
 } from '../config/models.ts';
-import { getSystemInstructionForMode } from '../prompts/minaPersona.ts';
+import {
+  detectTurnResponseStyle,
+  getSystemInstructionForMode,
+} from '../prompts/minaPersona.ts';
 import type {
   AIProvider,
   ProviderGenerateInput,
   ProviderGenerateResult,
   ProviderSynthesizeInput,
   ProviderSynthesizeResult,
+  ProviderTranscribeInput,
+  ProviderTranscribeResult,
 } from './AIProvider.ts';
 import { ProviderRequestError } from './GeminiProvider.ts';
 import { extractAndStripTags, StreamingTagFilter } from './tagParser.ts';
@@ -23,6 +31,13 @@ export interface OpenAICompatibleTtsConfig {
   synthesizeSpeech: (
     input: ProviderSynthesizeInput
   ) => Promise<ProviderSynthesizeResult>;
+}
+
+export interface OpenAICompatibleSttConfig {
+  isConfigured: () => boolean;
+  transcribeAudio: (
+    input: ProviderTranscribeInput
+  ) => Promise<ProviderTranscribeResult>;
 }
 
 export interface OpenAICompatibleConfig {
@@ -36,6 +51,7 @@ export interface OpenAICompatibleConfig {
   isEnabled?: () => boolean;
   extraHeaders?: () => Record<string, string>;
   tts?: OpenAICompatibleTtsConfig;
+  stt?: OpenAICompatibleSttConfig;
 }
 
 interface ChatCompletionPayload {
@@ -43,7 +59,58 @@ interface ChatCompletionPayload {
     message?: { content?: string | null };
     delta?: { content?: string | null };
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+  x_groq?: {
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+    };
+  };
   error?: { message?: string; code?: string };
+}
+
+function extractOpenAIUsage(
+  rawUsage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  } | null
+): TokenUsageSnapshot | undefined {
+  if (!rawUsage) return undefined;
+  const promptTokens = Number(rawUsage.prompt_tokens ?? 0);
+  const completionTokens = Number(rawUsage.completion_tokens ?? 0);
+  const totalTokens = Number(
+    rawUsage.total_tokens ?? promptTokens + completionTokens
+  );
+  if (promptTokens === 0 && completionTokens === 0 && totalTokens === 0) {
+    return undefined;
+  }
+  return {
+    promptTokens: Math.max(0, promptTokens),
+    completionTokens: Math.max(0, completionTokens),
+    totalTokens: Math.max(0, totalTokens),
+    estimated: false,
+  };
+}
+
+function estimateUsageFromMessages(
+  messages: Array<{ role: string; content: string }>,
+  outputText: string
+): TokenUsageSnapshot {
+  const promptChars = messages.reduce((acc, m) => acc + m.content.length + 12, 0);
+  const promptTokens = Math.max(1, Math.ceil(promptChars / 4));
+  const completionTokens = Math.max(1, Math.ceil(outputText.length / 4));
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens: promptTokens + completionTokens,
+    estimated: true,
+  };
 }
 
 function buildCompletionEndpoint(baseUrl: string): string {
@@ -245,6 +312,23 @@ export class OpenAICompatibleProvider implements AIProvider {
     return Boolean(this.cfg.tts?.isConfigured());
   }
 
+  isSttConfigured(): boolean {
+    return Boolean(this.cfg.stt?.isConfigured());
+  }
+
+  async transcribeAudio(
+    input: ProviderTranscribeInput
+  ): Promise<ProviderTranscribeResult> {
+    if (!this.cfg.stt || !this.cfg.stt.isConfigured()) {
+      throw new ProviderRequestError(
+        `${this.displayName} não possui transcrição de áudio configurada no servidor.`,
+        503,
+        'STT_UNAVAILABLE'
+      );
+    }
+    return this.cfg.stt.transcribeAudio(input);
+  }
+
   async synthesizeSpeech(
     input: ProviderSynthesizeInput
   ): Promise<ProviderSynthesizeResult> {
@@ -264,7 +348,14 @@ export class OpenAICompatibleProvider implements AIProvider {
       input.personality,
       input.memoryFacts,
       input.screenContext,
-      false
+      false,
+      input.usageSummary,
+      input.conversationRecallContext,
+      input.capabilitiesContext,
+      input.localDateTime,
+      false,
+      false,
+      detectTurnResponseStyle(input.message)
     );
 
     const historyMessages = input.history
@@ -314,6 +405,7 @@ export class OpenAICompatibleProvider implements AIProvider {
     const endpoint = buildCompletionEndpoint(this.cfg.getBaseUrl());
     const model = resolveModelForProvider(this.id, input.modelId);
     const headers = this.buildHeaders();
+    const messages = this.buildMessages(input);
     const { signal, cleanup } = createMergedSignal(input.signal, 25_000);
 
     try {
@@ -322,7 +414,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         headers,
         body: JSON.stringify({
           model,
-          messages: this.buildMessages(input),
+          messages,
           stream: false,
           temperature: 0.8,
         }),
@@ -347,11 +439,18 @@ export class OpenAICompatibleProvider implements AIProvider {
         );
       }
 
+      const usage =
+        extractOpenAIUsage(data.usage ?? data.x_groq?.usage) ??
+        estimateUsageFromMessages(messages, rawText);
+
       return {
         text: cleaned,
         model,
         expression: parsed.expression,
         appearancePatch: parsed.appearancePatch,
+        alertCommand: parsed.alertCommand,
+        settingsCommand: parsed.settingsCommand,
+        usage,
       };
     } catch (err) {
       if (input.signal?.aborted) {
@@ -378,7 +477,9 @@ export class OpenAICompatibleProvider implements AIProvider {
     input: ProviderGenerateInput,
     onDelta: (chunkText: string) => void,
     onSentiment?: (expression: ExpressionId) => void,
-    onAppearance?: (patch: AppearancePatch) => void
+    onAppearance?: (patch: AppearancePatch) => void,
+    onAlert?: (alertCommand: AlertCommand) => void,
+    onSettings?: (settingsCommand: SettingsCommand) => void
   ): Promise<ProviderGenerateResult> {
     if (!this.isConfigured()) {
       throw new ProviderRequestError(
@@ -391,6 +492,7 @@ export class OpenAICompatibleProvider implements AIProvider {
     const endpoint = buildCompletionEndpoint(this.cfg.getBaseUrl());
     const model = resolveModelForProvider(this.id, input.modelId);
     const headers = this.buildHeaders();
+    const messages = this.buildMessages(input);
     const { signal, cleanup } = createMergedSignal(input.signal, 30_000);
 
     let emittedAnyChunk = false;
@@ -401,7 +503,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         headers,
         body: JSON.stringify({
           model,
-          messages: this.buildMessages(input),
+          messages,
           stream: true,
           temperature: 0.8,
         }),
@@ -420,6 +522,8 @@ export class OpenAICompatibleProvider implements AIProvider {
         const parsed = extractAndStripTags(rawText);
         if (parsed.expression) onSentiment?.(parsed.expression);
         if (parsed.appearancePatch) onAppearance?.(parsed.appearancePatch);
+        if (parsed.alertCommand) onAlert?.(parsed.alertCommand);
+        if (parsed.settingsCommand) onSettings?.(parsed.settingsCommand);
         const cleaned = parsed.cleaned.trim();
         if (!cleaned) {
           throw new ProviderRequestError(
@@ -435,6 +539,11 @@ export class OpenAICompatibleProvider implements AIProvider {
           model,
           expression: parsed.expression,
           appearancePatch: parsed.appearancePatch,
+          alertCommand: parsed.alertCommand,
+          settingsCommand: parsed.settingsCommand,
+          usage:
+            extractOpenAIUsage(data.usage ?? data.x_groq?.usage) ??
+            estimateUsageFromMessages(messages, rawText),
         };
       }
 
@@ -444,6 +553,9 @@ export class OpenAICompatibleProvider implements AIProvider {
       let fullCleanText = '';
       let resolvedExpression: ExpressionId | undefined;
       let resolvedAppearance: AppearancePatch | undefined;
+      let resolvedAlert: AlertCommand | undefined;
+      let resolvedSettings: SettingsCommand | undefined;
+      let resolvedUsage: TokenUsageSnapshot | undefined;
       const tagFilter = new StreamingTagFilter();
 
       while (true) {
@@ -455,6 +567,12 @@ export class OpenAICompatibleProvider implements AIProvider {
         buffer = parsedStream.remainder;
 
         for (const payload of parsedStream.objects) {
+          const chunkUsage = extractOpenAIUsage(
+            payload.usage ?? payload.x_groq?.usage
+          );
+          if (chunkUsage) {
+            resolvedUsage = chunkUsage;
+          }
           if (payload.error?.message) {
             throw new ProviderRequestError(
               `${this.displayName}: ${payload.error.message}`,
@@ -477,6 +595,20 @@ export class OpenAICompatibleProvider implements AIProvider {
               ...filtered.appearancePatch,
             };
             onAppearance?.(resolvedAppearance);
+          }
+          if (filtered.alertCommand) {
+            resolvedAlert = {
+              ...(resolvedAlert ?? {}),
+              ...filtered.alertCommand,
+            };
+            onAlert?.(resolvedAlert);
+          }
+          if (filtered.settingsCommand) {
+            resolvedSettings = {
+              ...(resolvedSettings ?? {}),
+              ...filtered.settingsCommand,
+            };
+            onSettings?.(resolvedSettings);
           }
           if (filtered.text.length > 0) {
             emittedAnyChunk = true;
@@ -502,6 +634,20 @@ export class OpenAICompatibleProvider implements AIProvider {
         };
         onAppearance?.(resolvedAppearance);
       }
+      if (tail.alertCommand) {
+        resolvedAlert = {
+          ...(resolvedAlert ?? {}),
+          ...tail.alertCommand,
+        };
+        onAlert?.(resolvedAlert);
+      }
+      if (tail.settingsCommand) {
+        resolvedSettings = {
+          ...(resolvedSettings ?? {}),
+          ...tail.settingsCommand,
+        };
+        onSettings?.(resolvedSettings);
+      }
       if (tail.text.length > 0) {
         emittedAnyChunk = true;
         fullCleanText += tail.text;
@@ -522,6 +668,9 @@ export class OpenAICompatibleProvider implements AIProvider {
         model,
         expression: resolvedExpression,
         appearancePatch: resolvedAppearance,
+        alertCommand: resolvedAlert,
+        settingsCommand: resolvedSettings,
+        usage: resolvedUsage ?? estimateUsageFromMessages(messages, trimmed),
       };
     } catch (err) {
       if (input.signal?.aborted) {
@@ -550,8 +699,7 @@ export class OpenAICompatibleProvider implements AIProvider {
 
 function cleanTtsInput(text: string): string {
   const cleaned = text
-    .replace(/\[\[mood:[a-z]+\]\]/gi, '')
-    .replace(/\[\[appearance:[^\]]*\]\]/gi, '')
+    .replace(/\[\[(mood|look|alert|appearance):[^\]]*\]\]/gi, '')
     .replace(/[*_`#]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -775,10 +923,17 @@ async function synthesizeNvidiaMagpieSpeech(
     ? rawBuffer
     : wrapPcm16MonoAsWav(rawBuffer, sampleRateHz);
 
+  const inputTokens = Math.max(1, Math.ceil(cleanText.length / 4));
   return {
     audioBase64: finalBuffer.toString('base64'),
     mimeType: isMp3OrOgg ? contentType.split(';')[0] : 'audio/wav',
     model: 'nvidia/magpie-tts-multilingual',
+    usage: {
+      promptTokens: inputTokens,
+      completionTokens: 0,
+      totalTokens: inputTokens,
+      estimated: true,
+    },
   };
 }
 
@@ -846,10 +1001,17 @@ async function synthesizeOpenAISpeechEndpoint(params: {
         ? 'audio/mpeg'
         : 'audio/wav';
 
+    const inputTokens = Math.max(1, Math.ceil(cleanText.length / 4));
     return {
       audioBase64: buffer.toString('base64'),
       mimeType,
       model: params.model,
+      usage: {
+        promptTokens: inputTokens,
+        completionTokens: 0,
+        totalTokens: inputTokens,
+        estimated: true,
+      },
     };
   } catch (err) {
     if (err instanceof ProviderRequestError) throw err;
@@ -882,17 +1044,128 @@ export function createNvidiaProvider(): OpenAICompatibleProvider {
   });
 }
 
+function buildTranscriptionEndpoint(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (trimmed.endsWith('/audio/transcriptions')) {
+    return trimmed;
+  }
+  return `${trimmed}/audio/transcriptions`;
+}
+
+function guessAudioExtFromMime(mimeType: string): string {
+  const clean = mimeType.toLowerCase();
+  if (clean.includes('mp4') || clean.includes('m4a')) return 'm4a';
+  if (clean.includes('ogg')) return 'ogg';
+  if (clean.includes('wav')) return 'wav';
+  if (clean.includes('mpeg') || clean.includes('mp3')) return 'mp3';
+  return 'webm';
+}
+
+async function transcribeOpenAIAudioEndpoint(params: {
+  providerName: string;
+  endpoint: string;
+  apiKey?: string;
+  model: string;
+  audioBase64: string;
+  mimeType: string;
+}): Promise<ProviderTranscribeResult> {
+  const apiKey = params.apiKey?.trim();
+  if (!apiKey) {
+    throw new ProviderRequestError(
+      `A chave de API de ${params.providerName} não está configurada no servidor.`,
+      503,
+      'MISSING_API_KEY'
+    );
+  }
+
+  const audioBuffer = Buffer.from(params.audioBase64, 'base64');
+  if (audioBuffer.length === 0) {
+    throw new ProviderRequestError(
+      'Áudio vazio enviado para transcrição.',
+      400,
+      'EMPTY_AUDIO'
+    );
+  }
+
+  const cleanMime = (params.mimeType || 'audio/webm').split(';')[0].trim();
+  const ext = guessAudioExtFromMime(cleanMime);
+  const form = new FormData();
+  const blob = new Blob([audioBuffer], { type: cleanMime });
+  form.append('file', blob, `audio.${ext}`);
+  form.append('model', params.model);
+  form.append('language', 'pt');
+  form.append('temperature', '0');
+
+  const { signal, cleanup } = createMergedSignal(undefined, 25_000);
+  try {
+    const response = await fetch(params.endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: form,
+      signal,
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw classifyHttpFailure(params.providerName, response.status, errText);
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      text?: string;
+    };
+    const transcriptText = (payload.text ?? '').trim();
+    const completionTokens = Math.max(0, Math.ceil(transcriptText.length / 4));
+    const audioPromptTokens = Math.max(1, Math.round(audioBuffer.length / 2200));
+    return {
+      text: transcriptText,
+      model: params.model,
+      usage: {
+        promptTokens: audioPromptTokens,
+        completionTokens,
+        totalTokens: audioPromptTokens + completionTokens,
+        estimated: true,
+      },
+    };
+  } catch (err) {
+    if (err instanceof ProviderRequestError) throw err;
+    throw new ProviderRequestError(
+      `Falha de conexão com ${params.providerName}.`,
+      503,
+      'UPSTREAM_UNAVAILABLE'
+    );
+  } finally {
+    cleanup();
+  }
+}
+
 export function createGroqProvider(): OpenAICompatibleProvider {
   return new OpenAICompatibleProvider({
     id: 'groq',
     displayName: 'Groq (Free Tier)',
     description:
-      'Inferência ultrarrápida com cota gratuita compatível com OpenAI e voz Orpheus.',
+      'Inferência ultrarrápida com cota gratuita compatível com OpenAI, Whisper Large v3 Turbo e voz Orpheus.',
     envHint: 'GROQ_API_KEY',
     requiresKey: true,
     getBaseUrl: () =>
       process.env.GROQ_BASE_URL?.trim() || 'https://api.groq.com/openai/v1',
     getApiKey: () => process.env.GROQ_API_KEY,
+    stt: {
+      isConfigured: () => Boolean(process.env.GROQ_API_KEY?.trim()),
+      transcribeAudio: (input) =>
+        transcribeOpenAIAudioEndpoint({
+          providerName: 'Groq Whisper',
+          endpoint: buildTranscriptionEndpoint(
+            process.env.GROQ_BASE_URL?.trim() || 'https://api.groq.com/openai/v1'
+          ),
+          apiKey: process.env.GROQ_API_KEY,
+          model:
+            process.env.GROQ_STT_MODEL_ID?.trim() || 'whisper-large-v3-turbo',
+          audioBase64: input.audioBase64,
+          mimeType: input.mimeType,
+        }),
+    },
     tts: {
       isConfigured: () => Boolean(process.env.GROQ_API_KEY?.trim()),
       synthesizeSpeech: (input) =>

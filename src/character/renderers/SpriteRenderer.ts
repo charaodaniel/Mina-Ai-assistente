@@ -66,7 +66,12 @@ export class SpriteRenderer implements CharacterRenderer {
     const resolved = resolveAvatarAsset(
       this.config.appearance,
       this.config.framing,
-      this.config.expression
+      this.config.expression,
+      {
+        animation: this.config.animation,
+        interactionState: this.config.interactionState,
+        poseMode: this.config.poseMode,
+      }
     );
 
     return {
@@ -77,6 +82,8 @@ export class SpriteRenderer implements CharacterRenderer {
       assetAlt: resolved.alt,
       removeSolidBackdrop: resolved.outfit.removeSolidBackdrop,
       kind: resolved.outfit.kind,
+      isMomentPose: resolved.isMomentPose,
+      momentPoseSrc: resolved.momentPoseSrc,
     };
   }
 

@@ -7,6 +7,7 @@ import type {
   OutfitVariationId,
   SkinId,
   SystemEventName,
+  TouchRegion,
 } from '../types/mina';
 
 export interface EventPayloads {
@@ -43,6 +44,15 @@ export interface EventPayloads {
   };
   'character:skin': {
     skin: SkinId;
+  };
+  'character:touch-reaction': {
+    id: string;
+    region: TouchRegion;
+    expression: ExpressionId;
+    animation: CharacterAnimationState;
+    visualOnly: boolean;
+    streakCount: number;
+    text?: string;
   };
 
   'dialogue:message': ChatMessage;

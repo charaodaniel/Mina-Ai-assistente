@@ -1,4 +1,4 @@
-import type { VoiceName } from '../types/mina';
+import type { ExpressionId, VoiceName } from '../types/mina';
 
 type WorkerResponse = {
   type: 'progress' | 'generating' | 'processing' | 'ready' | 'complete' | 'error';
@@ -42,43 +42,97 @@ function getSttWorker(): Worker {
   return sttWorker;
 }
 
-export function resolveLocalVoiceParams(voiceName?: VoiceName): {
+export function resolveLocalVoiceParams(
+  voiceName?: VoiceName,
+  expression?: ExpressionId
+): {
   voiceKey: string;
   lang: 'pt' | 'en';
+  speed: number;
 } {
+  let voiceKey = 'F1';
+  let baseSpeed = 1.04;
+
   switch (voiceName) {
     case 'local:F2':
     case 'Despina':
     case 'Achernar':
     case 'nvidia:sofia':
     case 'groq:diana':
-      return { voiceKey: 'F2', lang: 'pt' };
+      voiceKey = 'F2';
+      baseSpeed = 0.98;
+      break;
     case 'local:F3':
     case 'Aoede':
     case 'Vindemiatrix':
     case 'nvidia:louise':
-      return { voiceKey: 'F3', lang: 'pt' };
+      voiceKey = 'F3';
+      baseSpeed = 1.05;
+      break;
     case 'local:F4':
     case 'Laomedeia':
     case 'Autonoe':
-      return { voiceKey: 'F4', lang: 'pt' };
+      voiceKey = 'F4';
+      baseSpeed = 1.11;
+      break;
     case 'local:F5':
     case 'Sulafat':
     case 'Zephyr':
     case 'groq:autumn':
-      return { voiceKey: 'F5', lang: 'pt' };
+      voiceKey = 'F5';
+      baseSpeed = 0.94;
+      break;
     case 'groq:troy':
-      return { voiceKey: 'M1', lang: 'pt' };
+      voiceKey = 'M1';
+      baseSpeed = 1.0;
+      break;
     case 'local:F1':
     default:
-      return { voiceKey: 'F1', lang: 'pt' };
+      voiceKey = 'F1';
+      baseSpeed = 1.04;
+      break;
   }
+
+  let exprDelta = 0;
+  switch (expression) {
+    case 'excited':
+      exprDelta = 0.08;
+      break;
+    case 'happy':
+    case 'surprised':
+      exprDelta = 0.05;
+      break;
+    case 'curious':
+    case 'angry':
+      exprDelta = 0.03;
+      break;
+    case 'shy':
+    case 'affectionate':
+      exprDelta = -0.04;
+      break;
+    case 'thoughtful':
+    case 'sad':
+      exprDelta = -0.07;
+      break;
+    case 'sleepy':
+      exprDelta = -0.11;
+      break;
+    default:
+      exprDelta = 0;
+  }
+
+  return {
+    voiceKey,
+    lang: 'pt',
+    speed: Math.max(0.84, Math.min(1.22, Number((baseSpeed + exprDelta).toFixed(2)))),
+  };
 }
 
 export function synthesizeSpeechLocally(
   text: string,
   options?: {
     voiceName?: VoiceName;
+    expression?: ExpressionId;
     speed?: number;
     signal?: AbortSignal;
     onStatus?: (statusText: string) => void;
@@ -91,7 +145,10 @@ export function synthesizeSpeechLocally(
 
     const worker = getTtsWorker();
     const requestId = nextRequestId++;
-    const { voiceKey, lang } = resolveLocalVoiceParams(options?.voiceName);
+    const { voiceKey, lang, speed } = resolveLocalVoiceParams(
+      options?.voiceName,
+      options?.expression
+    );
 
     return new Promise((resolve, reject) => {
       const cleanup = () => {
@@ -142,7 +199,7 @@ export function synthesizeSpeechLocally(
         text,
         voiceKey,
         lang,
-        speed: options?.speed ?? 1.04,
+        speed: options?.speed ?? speed,
       });
     });
   };
@@ -175,7 +232,32 @@ export async function decodeAudioBlobTo16kMono(
     source.connect(offline.destination);
     source.start(0);
     const rendered = await offline.startRendering();
-    return rendered.getChannelData(0);
+    const samples = rendered.getChannelData(0);
+
+    // Remove DC offset e normaliza capturas baixas para evitar alucinações do Whisper
+    let sum = 0;
+    for (let i = 0; i < samples.length; i += 1) {
+      sum += samples[i];
+    }
+    const mean = samples.length > 0 ? sum / samples.length : 0;
+
+    let peak = 0;
+    const normalized = new Float32Array(samples.length);
+    for (let i = 0; i < samples.length; i += 1) {
+      const centered = samples[i] - mean;
+      normalized[i] = centered;
+      const abs = Math.abs(centered);
+      if (abs > peak) peak = abs;
+    }
+
+    if (peak > 0.004 && peak < 0.65) {
+      const gain = Math.min(12, 0.72 / peak);
+      for (let i = 0; i < normalized.length; i += 1) {
+        normalized[i] = Math.max(-1, Math.min(1, normalized[i] * gain));
+      }
+    }
+
+    return normalized;
   } finally {
     await decodeCtx.close().catch(() => {});
   }

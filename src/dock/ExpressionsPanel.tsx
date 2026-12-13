@@ -1,6 +1,8 @@
 import { Sparkles, User } from 'lucide-react';
 import { ANIMATION_CATALOG } from '../character/AnimationController';
 import type { ExpressionResolution } from '../character/ExpressionController';
+import { LISTENING_MICRO_STATE_LIST } from '../character/listeningMicroEngine';
+import { MINA_CHARACTER_PROFILE } from '../characters/characterRegistry';
 import { OUTFIT_CATALOG } from '../core/avatarEngine';
 import {
   EXPRESSION_LIST,
@@ -89,6 +91,9 @@ export function ExpressionsPanel({
           </div>
           <p className="text-xs leading-relaxed text-[#F5F0FF]/88">
             {exprMeta.description}
+          </p>
+          <p className="text-[11px] leading-relaxed text-[#C4A7FF]/75">
+            Linguagem corporal: {exprMeta.bodyCue}
           </p>
           <div className="pt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#C4A7FF]/75">
             <span>Animação: {animMeta.label}</span>
@@ -197,6 +202,77 @@ export function ExpressionsPanel({
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* Micro-expressões de escuta atenta */}
+      <section className="space-y-2.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-semibold text-[#E5DAFF]">
+              Micro-expressões ao ouvir com atenção ({LISTENING_MICRO_STATE_LIST.length})
+            </h3>
+            <p className="text-xs text-[#C4A7FF]/75">
+              Variações naturais de olhar, aceno e inclinação exibidas automaticamente enquanto você fala ou escreve.
+            </p>
+          </div>
+          {interactionState === 'listening' && (
+            <span className="text-xs font-medium text-[#F5A8D5]">
+              Escuta ativa agora
+            </span>
+          )}
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+          {LISTENING_MICRO_STATE_LIST.map((micro) => (
+            <div
+              key={micro.id}
+              className={`rounded-xl border px-3.5 py-2.5 transition-colors ${
+                interactionState === 'listening'
+                  ? 'border-[#F5A8D5]/32 bg-[#8B5CF6]/14'
+                  : 'border-[#C4A7FF]/12 bg-[#120D24]/68'
+              }`}
+            >
+              <div className="text-xs font-semibold text-[#F5F0FF]">
+                {micro.label}
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#F5F0FF]/82">
+                {micro.description}
+              </p>
+              <p className="mt-1 text-[10px] leading-relaxed text-[#C4A7FF]/70">
+                {micro.cueHint}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Guia de expressão facial e linguagem corporal (3D e animações) */}
+      <section className="space-y-2.5">
+        <div>
+          <h3 className="font-display text-base font-semibold text-[#E5DAFF]">
+            Referência corporal para animações e avatar 3D
+          </h3>
+          <p className="text-xs text-[#C4A7FF]/75">
+            Mapeamento padrão entre reação emocional, expressão facial e postura da Mina.
+          </p>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {MINA_CHARACTER_PROFILE.visualStyleSpec.expressionReferences.map((ref) => (
+            <div
+              key={ref.expressionId}
+              className="rounded-xl border border-[#C4A7FF]/12 bg-[#120D24]/68 px-3.5 py-2.5 space-y-1"
+            >
+              <div className="text-xs font-semibold text-[#F5A8D5]">
+                {ref.label}
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#F5F0FF]/85">
+                {ref.facialCue}
+              </p>
+              <p className="text-[11px] leading-relaxed text-[#C4A7FF]/72">
+                {ref.bodyLanguage}
+              </p>
+            </div>
+          ))}
         </div>
       </section>
     </div>

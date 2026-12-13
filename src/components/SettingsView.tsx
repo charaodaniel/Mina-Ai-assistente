@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  BarChart3,
   Check,
+  Cloud,
   Cpu,
   Download,
   Gauge,
@@ -11,12 +13,14 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Square,
   Volume2,
 } from 'lucide-react';
 import { RENDERER_CATALOG } from '../character/CharacterController';
 import { REGISTERED_PROVIDERS } from '../core/aiProviderClient';
 import { warmupLocalSpeechModels } from '../core/localVoiceEngine';
+import { useUsageStats } from '../core/usageTracker';
 import { VOICE_CATALOG } from '../core/voiceCatalog';
 import type { WakeWordStatus } from '../core/useWakeWord';
 import { PWAInstallSettingsCard } from './PWAInstallButton';
@@ -71,6 +75,7 @@ interface SettingsViewProps {
   onResetCooldowns: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onUpdateAppearance: (patch: Partial<AppearanceSettings>) => void;
+  onOpenUsage?: () => void;
 }
 
 export function SettingsView({
@@ -87,9 +92,48 @@ export function SettingsView({
   onResetCooldowns,
   onUpdateSettings,
   onUpdateAppearance,
+  onOpenUsage,
 }: SettingsViewProps) {
+  const usageStats = useUsageStats();
   const [warmupStatus, setWarmupStatus] = useState<string | null>(null);
   const [warmingLocal, setWarmingLocal] = useState(false);
+  const [lastCloudVoice, setLastCloudVoice] = useState<VoiceName>(() =>
+    settings.voiceName.startsWith('local:') ? 'Leda' : settings.voiceName
+  );
+  const [lastLocalVoice, setLastLocalVoice] = useState<VoiceName>(() =>
+    settings.voiceName.startsWith('local:') ? settings.voiceName : 'local:F1'
+  );
+
+  const isLocalVoiceMode =
+    settings.voiceProvider === 'local' ||
+    settings.voiceName.startsWith('local:');
+
+  const switchToLocalVoice = () => {
+    if (!settings.voiceName.startsWith('local:')) {
+      setLastCloudVoice(settings.voiceName);
+    }
+    const nextVoice = settings.voiceName.startsWith('local:')
+      ? settings.voiceName
+      : lastLocalVoice;
+    onUpdateSettings({
+      voiceProvider: 'local',
+      voiceName: nextVoice,
+    });
+    void onPreviewVoice?.(nextVoice, 'local', true);
+  };
+
+  const switchToCloudVoice = () => {
+    if (settings.voiceName.startsWith('local:')) {
+      setLastLocalVoice(settings.voiceName);
+    }
+    const nextVoice = settings.voiceName.startsWith('local:')
+      ? lastCloudVoice
+      : settings.voiceName;
+    onUpdateSettings({
+      voiceProvider: 'auto',
+      voiceName: nextVoice,
+    });
+  };
 
   const handleWarmupLocalModels = async () => {
     if (warmingLocal) return;
@@ -164,13 +208,30 @@ export function SettingsView({
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="border-b border-[#C4A7FF]/12 pb-4">
-        <h2 className="font-display text-2xl font-semibold text-[#F5F0FF]">
-          Configurações
-        </h2>
-        <p className="mt-1 text-sm text-[#C4A7FF]/75">
-          Ajustes de provedor de IA, motor de renderização, desempenho, voz e módulos da Mina.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-[#C4A7FF]/12 pb-4">
+        <div>
+          <h2 className="font-display text-2xl font-semibold text-[#F5F0FF]">
+            Configurações
+          </h2>
+          <p className="mt-1 text-sm text-[#C4A7FF]/75">
+            Ajustes de provedor de IA, motor de renderização, desempenho, voz e módulos da Mina.
+          </p>
+        </div>
+
+        {onOpenUsage && (
+          <button
+            type="button"
+            onClick={onOpenUsage}
+            className="inline-flex items-center gap-2 rounded-xl border border-[#C4A7FF]/22 bg-[#160E2E]/80 px-3.5 py-2 text-xs font-medium text-[#E5DAFF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/45 hover:text-white"
+          >
+            <BarChart3 className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+            <span className="font-mono-tabular">
+              {usageStats.allTime.totalApiRequests} req ·{' '}
+              {usageStats.allTime.totalTokens} tokens
+            </span>
+            <span className="text-[#F5A8D5]">Ver consumo</span>
+          </button>
+        )}
       </div>
 
       {/* Provedor de IA + Alternância automática */}
@@ -478,30 +539,52 @@ export function SettingsView({
         <div className="space-y-4">
           <div className="rounded-2xl border border-[#C4A7FF]/14 bg-[#120D24]/78 p-5">
             <h3 className="font-display text-sm font-semibold text-[#F5F0FF]">
-              Transmissão de respostas
+              Transmissão e busca em tempo real
             </h3>
             <p className="mt-1 text-xs text-[#C4A7FF]/75">
-              Exibe as palavras da Mina progressivamente enquanto ela responde.
+              Controle a exibição progressiva e a busca integrada do Google no Gemini para clima, dólar e cotações sem APIs extras.
             </p>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={settings.streamingEnabled}
-              onClick={() =>
-                onUpdateSettings({
-                  streamingEnabled: !settings.streamingEnabled,
-                })
-              }
-              className={`mt-3 w-full rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
-                settings.streamingEnabled
-                  ? 'border-[#C4A7FF]/45 bg-[#8B5CF6]/22 text-[#F5F0FF]'
-                  : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75'
-              }`}
-            >
-              {settings.streamingEnabled
-                ? 'Streaming progressivo ativado'
-                : 'Resposta completa por vez'}
-            </button>
+            <div className="mt-3 space-y-2">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.streamingEnabled}
+                onClick={() =>
+                  onUpdateSettings({
+                    streamingEnabled: !settings.streamingEnabled,
+                  })
+                }
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
+                  settings.streamingEnabled
+                    ? 'border-[#C4A7FF]/45 bg-[#8B5CF6]/22 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75'
+                }`}
+              >
+                {settings.streamingEnabled
+                  ? 'Streaming progressivo ativado'
+                  : 'Resposta completa por vez'}
+              </button>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.webSearchEnabled}
+                onClick={() =>
+                  onUpdateSettings({
+                    webSearchEnabled: !settings.webSearchEnabled,
+                  })
+                }
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
+                  settings.webSearchEnabled
+                    ? 'border-[#F5A8D5]/45 bg-[#8B5CF6]/22 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75'
+                }`}
+              >
+                {settings.webSearchEnabled
+                  ? 'Busca do Google no Gemini ativada (clima, dólar e web)'
+                  : 'Busca do Google no Gemini desativada'}
+              </button>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-[#C4A7FF]/12 bg-[#120D24]/65 p-5">
@@ -534,7 +617,7 @@ export function SettingsView({
             <span className="text-[11px] text-[#E5DAFF]">Ativo</span>
           </div>
           <p className="text-xs leading-relaxed text-[#C4A7FF]/75">
-            Por padrão, a Mina transcreve sua fala localmente com Whisper no navegador (0 requisições de API).
+            Por padrão, usa a <span className="text-[#E5DAFF]">Escrita por fala</span> do navegador (Google / Gboard no celular, com 0 requisições). Você também pode tocar no botão de teclado na barra inferior para ditar direto pelo microfone do Gboard.
           </p>
           <div className="space-y-1.5">
             <span className="text-[11px] font-medium text-[#E5DAFF]">
@@ -544,19 +627,19 @@ export function SettingsView({
               {(
                 [
                   {
-                    id: 'local-whisper',
-                    label: 'Whisper Local',
-                    hint: '0 req API',
-                  },
-                  {
                     id: 'browser',
-                    label: 'Navegador',
-                    hint: 'Sem download',
+                    label: 'Escrita por fala',
+                    hint: 'Google / Gboard · 0 req',
                   },
                   {
                     id: 'cloud',
-                    label: 'Nuvem',
-                    hint: 'Gemini',
+                    label: 'Nuvem HD',
+                    hint: 'Gemini / Groq',
+                  },
+                  {
+                    id: 'local-whisper',
+                    label: 'Whisper Base',
+                    hint: 'Offline · 0 req',
                   },
                 ] as Array<{ id: SttMode; label: string; hint: string }>
               ).map((opt) => {
@@ -678,6 +761,75 @@ export function SettingsView({
             <p className="text-[11px] text-[#C4A7FF]/70">
               Sincronização labial e movimento rítmico guiados pela amplitude real do áudio.
             </p>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-[#C4A7FF]/14 bg-[#0D091D]/72 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-xs font-semibold text-[#F5F0FF]">
+                Modo de processamento da voz
+              </span>
+              <span className="text-[11px] text-[#C4A7FF]/75">
+                {isLocalVoiceMode
+                  ? 'Local ativo (0 req · 0 tokens)'
+                  : 'Nuvem ativa (como estava antes)'}
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={switchToLocalVoice}
+                aria-pressed={isLocalVoiceMode}
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                  isLocalVoiceMode
+                    ? 'border-emerald-400/55 bg-emerald-500/18 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#120D24]/75 text-[#C4A7FF]/80 hover:border-[#C4A7FF]/38'
+                }`}
+              >
+                <Smartphone
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    isLocalVoiceMode ? 'text-emerald-300' : 'text-[#C4A7FF]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <span>Processar localmente</span>
+                    <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200">
+                      0 req
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[#C4A7FF]/75">
+                    Roda no aparelho com timbre fixo sem gastar tokens ou requisições da API.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={switchToCloudVoice}
+                aria-pressed={!isLocalVoiceMode}
+                className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                  !isLocalVoiceMode
+                    ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/24 text-[#F5F0FF]'
+                    : 'border-[#C4A7FF]/14 bg-[#120D24]/75 text-[#C4A7FF]/80 hover:border-[#C4A7FF]/38'
+                }`}
+              >
+                <Cloud
+                  className={`mt-0.5 h-4 w-4 shrink-0 ${
+                    !isLocalVoiceMode ? 'text-[#F5A8D5]' : 'text-[#C4A7FF]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold">
+                    Voz na nuvem (padrão)
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[#C4A7FF]/75">
+                    Mantém as vozes neurais da API (Gemini, NVIDIA ou Groq) como estava antes.
+                  </p>
+                </div>
+              </button>
+            </div>
           </div>
 
           <div className="space-y-1.5">
@@ -963,7 +1115,7 @@ export function SettingsView({
               <span>
                 {warmingLocal
                   ? 'Baixando modelos locais...'
-                  : 'Pré-carregar modelos locais (Voz Neural + Whisper)'}
+                  : 'Pré-carregar modelos offline (Voz Neural + Whisper Base)'}
               </span>
             </button>
 

@@ -18,12 +18,14 @@ import { EXPRESSIONS_CATALOG } from './expressionsManager';
 export const SECTION_LABELS: Record<NavigationSection, string> = {
   home: 'Tela inicial (quarto com balão flutuante)',
   chat: 'Painel de conversa aberto',
+  code: 'Monitor de código e visualização web da Mina',
   appearance: 'Guarda-roupa e aparências',
   expressions: 'Painel de expressões e animações',
   personality: 'Painel de personalidade',
   memory: 'Painel de memória e privacidade',
   activities: 'Atividades e sugestões',
   history: 'Histórico de conversas',
+  usage: 'Painel de consumo de API e tokens',
   settings: 'Configurações do sistema',
 };
 
@@ -106,7 +108,7 @@ export async function captureMinaVisualSnapshot(
   appearance: AppearanceSettings,
   expression: ExpressionId
 ): Promise<VisualSnapshot | undefined> {
-  const cacheKey = `${appearance.outfitId}:${appearance.outfitVariationId}:${appearance.skinId}:${appearance.framing}:${expression}`;
+  const cacheKey = `${appearance.outfitId}:${appearance.outfitVariationId}:${appearance.skinId}:${appearance.framing}:${appearance.poseMode ?? 'auto'}:${expression}`;
   const cached = snapshotCache.get(cacheKey);
   if (cached) {
     return cached;
@@ -118,7 +120,8 @@ export async function captureMinaVisualSnapshot(
     const avatarAsset = resolveAvatarAsset(
       appearance.outfitId,
       appearance.framing,
-      expression
+      expression,
+      { poseMode: appearance.poseMode }
     );
 
     const canvas = document.createElement('canvas');
@@ -221,12 +224,14 @@ export function markDailyLookPickedToday(): void {
 }
 
 const DAILY_LOOK_PRESETS: Array<AppearancePatch> = [
-  { outfitId: 'delicate', skinId: 'base', outfitVariationId: 'default' },
+  { outfitId: 'trabalho', skinId: 'escritorio', outfitVariationId: 'default' },
+  { outfitId: 'dia-a-dia', skinId: 'sala', outfitVariationId: 'default' },
+  { outfitId: 'noite', skinId: 'cidade', outfitVariationId: 'default' },
+  { outfitId: 'dormir', skinId: 'quarto', outfitVariationId: 'relaxed' },
+  { outfitId: 'delicate', skinId: 'varanda', outfitVariationId: 'default' },
   { outfitId: 'delicate-full', skinId: 'sakura-night', outfitVariationId: 'default' },
   { outfitId: 'futuristic', skinId: 'cyber-violet', outfitVariationId: 'stage' },
-  { outfitId: 'futuristic-combat', skinId: 'cyber-violet', outfitVariationId: 'stage' },
-  { outfitId: 'delicate', skinId: 'sakura-night', outfitVariationId: 'relaxed' },
-  { outfitId: 'led-matrix', skinId: 'cyber-violet', outfitVariationId: 'stage' },
+  { outfitId: 'led-matrix', skinId: 'escritorio', outfitVariationId: 'stage' },
 ];
 
 export function pickDailyLookPreset(currentOutfitId?: OutfitId): AppearancePatch {

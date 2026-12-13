@@ -122,6 +122,29 @@ async function createServer() {
         ? body.visualSnapshot
         : undefined;
 
+    const usageSummary =
+      typeof body.usageSummary === 'string' && body.usageSummary.trim()
+        ? body.usageSummary.trim().slice(0, 650)
+        : undefined;
+
+    const conversationRecallContext =
+      typeof body.conversationRecallContext === 'string' &&
+      body.conversationRecallContext.trim()
+        ? body.conversationRecallContext.trim().slice(0, 6000)
+        : undefined;
+
+    const capabilitiesContext =
+      typeof body.capabilitiesContext === 'string' &&
+      body.capabilitiesContext.trim()
+        ? body.capabilitiesContext.trim().slice(0, 7500)
+        : undefined;
+
+    const webSearchEnabled = body.webSearchEnabled !== false;
+    const localDateTime =
+      typeof body.localDateTime === 'string' && body.localDateTime.trim()
+        ? body.localDateTime.trim().slice(0, 120)
+        : undefined;
+
     if (!wantsStream) {
       try {
         const execution = await providerManager.generateWithFailover(
@@ -132,10 +155,15 @@ async function createServer() {
             history,
             mode,
             modelId,
+            webSearchEnabled,
+            localDateTime,
             personality,
             memoryFacts,
+            conversationRecallContext,
+            capabilitiesContext,
             screenContext,
             visualSnapshot,
+            usageSummary,
           }
         );
         res.json({
@@ -143,10 +171,15 @@ async function createServer() {
           model: execution.result.model,
           expression: execution.result.expression,
           appearancePatch: execution.result.appearancePatch,
+          alertCommand: execution.result.alertCommand,
+          settingsCommand: execution.result.settingsCommand,
+          groundingSources: execution.result.groundingSources,
+          searchQueries: execution.result.searchQueries,
           provider: execution.usedProvider,
           providerLabel: execution.usedProviderLabel,
           fallbackFrom: execution.fallbackFrom,
           fallbackNotice: execution.fallbackNotice,
+          usage: execution.result.usage,
         });
       } catch (err) {
         const providerErr =
@@ -184,10 +217,15 @@ async function createServer() {
           history,
           mode,
           modelId,
+          webSearchEnabled,
+          localDateTime,
           personality,
           memoryFacts,
+          conversationRecallContext,
+          capabilitiesContext,
           screenContext,
           visualSnapshot,
+          usageSummary,
           signal: upstreamAbort.signal,
         },
         {
@@ -217,6 +255,25 @@ async function createServer() {
               sendSseEvent(res, { type: 'appearance', appearancePatch });
             }
           },
+          onAlert: (alertCommand) => {
+            if (!closed) {
+              sendSseEvent(res, { type: 'alert', alertCommand });
+            }
+          },
+          onSettings: (settingsCommand) => {
+            if (!closed) {
+              sendSseEvent(res, { type: 'settings', settingsCommand });
+            }
+          },
+          onGrounding: (info) => {
+            if (!closed) {
+              sendSseEvent(res, {
+                type: 'grounding',
+                groundingSources: info.groundingSources,
+                searchQueries: info.searchQueries,
+              });
+            }
+          },
         }
       );
 
@@ -226,10 +283,15 @@ async function createServer() {
           model: execution.result.model,
           expression: execution.result.expression,
           appearancePatch: execution.result.appearancePatch,
+          alertCommand: execution.result.alertCommand,
+          settingsCommand: execution.result.settingsCommand,
+          groundingSources: execution.result.groundingSources,
+          searchQueries: execution.result.searchQueries,
           provider: execution.usedProvider,
           providerLabel: execution.usedProviderLabel,
           fallbackFrom: execution.fallbackFrom,
           fallbackNotice: execution.fallbackNotice,
+          usage: execution.result.usage,
         });
         res.end();
       }
@@ -254,6 +316,8 @@ async function createServer() {
     const body = (req.body ?? {}) as {
       audioBase64?: unknown;
       mimeType?: unknown;
+      providerId?: unknown;
+      autoFallback?: unknown;
     };
 
     const audioBase64 =
@@ -262,6 +326,12 @@ async function createServer() {
       typeof body.mimeType === 'string' && body.mimeType.trim()
         ? body.mimeType.trim().split(';')[0]
         : 'audio/webm';
+    const providerId: AIProviderId | undefined =
+      typeof body.providerId === 'string' &&
+      VALID_PROVIDER_IDS.has(body.providerId as AIProviderId)
+        ? (body.providerId as AIProviderId)
+        : undefined;
+    const autoFallback = body.autoFallback !== false;
 
     if (!audioBase64) {
       res.status(400).json({
@@ -281,13 +351,20 @@ async function createServer() {
     }
 
     try {
-      const result = await providerManager.gemini.transcribeAudio({
-        audioBase64,
-        mimeType,
-      });
+      const execution = await providerManager.transcribeWithFailover(
+        providerId,
+        autoFallback,
+        {
+          audioBase64,
+          mimeType,
+        }
+      );
       res.json({
-        text: result.text,
-        model: result.model,
+        text: execution.result.text,
+        model: execution.result.model,
+        provider: execution.usedProvider,
+        providerLabel: execution.usedProviderLabel,
+        usage: execution.result.usage,
       });
     } catch (err) {
       const providerErr =
@@ -350,6 +427,7 @@ async function createServer() {
         providerLabel: execution.usedProviderLabel,
         fallbackFrom: execution.fallbackFrom,
         fallbackNotice: execution.fallbackNotice,
+        usage: execution.result.usage,
       });
     } catch (err) {
       const providerErr =

@@ -2,8 +2,10 @@ import type {
   AccessoryId,
   CharacterAnimationState,
   ExpressionId,
+  InteractionState,
   OutfitId,
   OutfitVariationId,
+  PoseMode,
   RendererEngineId,
   SkinId,
 } from '../types/mina';
@@ -16,6 +18,8 @@ export interface CharacterRenderConfig {
   framing: 'full' | 'portrait';
   expression: ExpressionId;
   animation: CharacterAnimationState;
+  interactionState?: InteractionState;
+  poseMode?: PoseMode;
 }
 
 export interface CharacterRenderSnapshot extends CharacterRenderConfig {
@@ -25,6 +29,8 @@ export interface CharacterRenderSnapshot extends CharacterRenderConfig {
   assetAlt: string;
   removeSolidBackdrop: boolean;
   kind: 'sprite' | 'scene' | 'led-matrix';
+  isMomentPose?: boolean;
+  momentPoseSrc?: string;
 }
 
 export interface CharacterRenderer {

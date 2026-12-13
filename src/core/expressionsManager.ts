@@ -4,6 +4,7 @@ export interface ExpressionMeta {
   id: ExpressionId;
   label: string;
   description: string;
+  bodyCue: string;
   auraGradient: string;
   glowColor: string;
   scale: number;
@@ -18,6 +19,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'normal',
     label: 'Normal',
     description: 'Postura serena e acolhedora no espaço virtual.',
+    bodyCue: 'Respiração calma, ombros soltos e olhar atento ao usuário.',
     auraGradient: 'from-[#8B5CF6]/20 via-[#C4A7FF]/10 to-transparent',
     glowColor: 'rgba(196, 167, 255, 0.22)',
     scale: 1,
@@ -29,6 +31,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'happy',
     label: 'Feliz',
     description: 'Energia luminosa e acolhedora.',
+    bodyCue: 'Postura aberta, leve elevação e sorriso espontâneo.',
     auraGradient: 'from-[#F5A8D5]/28 via-[#C4A7FF]/18 to-transparent',
     glowColor: 'rgba(245, 168, 213, 0.30)',
     scale: 1.015,
@@ -40,6 +43,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'excited',
     label: 'Empolgada',
     description: 'Entusiasmo contagiante e sorriso radiante.',
+    bodyCue: 'Movimento ascendente energético e gestos expressivos.',
     auraGradient: 'from-[#F5A8D5]/34 via-[#8B5CF6]/24 to-transparent',
     glowColor: 'rgba(245, 168, 213, 0.36)',
     scale: 1.028,
@@ -51,6 +55,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'smiling',
     label: 'Sorrindo',
     description: 'Sorriso caloroso e receptivo.',
+    bodyCue: 'Cabeça levemente inclinada e expressão amigável constante.',
     auraGradient: 'from-[#F5A8D5]/22 via-[#8B5CF6]/16 to-transparent',
     glowColor: 'rgba(245, 168, 213, 0.25)',
     scale: 1.01,
@@ -62,6 +67,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'curious',
     label: 'Curiosa',
     description: 'Inclinando a atenção com interesse genuíno.',
+    bodyCue: 'Leve inclinação de cabeça e aproximação sutil de foco.',
     auraGradient: 'from-[#C4A7FF]/28 via-[#8B5CF6]/18 to-transparent',
     glowColor: 'rgba(196, 167, 255, 0.28)',
     scale: 1.012,
@@ -73,6 +79,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'surprised',
     label: 'Surpresa',
     description: 'Reação espontânea e atenta a novidades.',
+    bodyCue: 'Pequeno sobressalto rápido e olhos bem abertos.',
     auraGradient: 'from-[#F5A8D5]/32 via-[#C4A7FF]/22 to-transparent',
     glowColor: 'rgba(245, 168, 213, 0.34)',
     scale: 1.025,
@@ -84,6 +91,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'shy',
     label: 'Tímida',
     description: 'Rubor suave e delicadeza reservada.',
+    bodyCue: 'Ombros levemente recolhidos e desvio sutil do olhar.',
     auraGradient: 'from-[#F5A8D5]/34 via-[#F5A8D5]/14 to-transparent',
     glowColor: 'rgba(245, 168, 213, 0.32)',
     scale: 0.995,
@@ -95,6 +103,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'thoughtful',
     label: 'Pensativa',
     description: 'Refletindo com calma sobre a conversa.',
+    bodyCue: 'Postura estável e olhar concentrado ao analisar detalhes.',
     auraGradient: 'from-[#8B5CF6]/26 via-[#6366F1]/14 to-transparent',
     glowColor: 'rgba(139, 92, 246, 0.26)',
     scale: 1,
@@ -106,6 +115,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'sleepy',
     label: 'Sonolenta',
     description: 'Ritmo tranquilo de fim de noite.',
+    bodyCue: 'Respiração lenta, pálpebras relaxadas e movimento suave reduzido.',
     auraGradient: 'from-[#6366F1]/22 via-[#8B5CF6]/10 to-transparent',
     glowColor: 'rgba(139, 92, 246, 0.16)',
     scale: 0.99,
@@ -117,6 +127,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'sad',
     label: 'Triste',
     description: 'Expressão empática e sensível.',
+    bodyCue: 'Postura discretamente baixa e olhar acolhedor sereno.',
     auraGradient: 'from-[#6366F1]/24 via-[#4338CA]/12 to-transparent',
     glowColor: 'rgba(129, 140, 248, 0.18)',
     scale: 0.992,
@@ -128,6 +139,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'angry',
     label: 'Irritada',
     description: 'Expressão firme ou emburrada quando algo incomoda.',
+    bodyCue: 'Postura firme e expressão definida sem agressividade exagerada.',
     auraGradient: 'from-rose-500/24 via-[#8B5CF6]/14 to-transparent',
     glowColor: 'rgba(244, 63, 94, 0.24)',
     scale: 1.015,
@@ -139,6 +151,7 @@ export const EXPRESSIONS_CATALOG: Record<ExpressionId, ExpressionMeta> = {
     id: 'affectionate',
     label: 'Carinhosa',
     description: 'Olhar terno, acolhedor e afetuoso.',
+    bodyCue: 'Inclinação gentil da cabeça e aura calorosa próxima.',
     auraGradient: 'from-[#F5A8D5]/36 via-[#C4A7FF]/22 to-transparent',
     glowColor: 'rgba(245, 168, 213, 0.35)',
     scale: 1.018,
@@ -169,8 +182,8 @@ export const INTERACTION_STATE_LABELS: Record<
   },
   listening: {
     id: 'listening',
-    label: 'Ouvindo',
-    detail: 'Recebendo sua mensagem.',
+    label: 'Ouvindo com atenção',
+    detail: 'Acompanhando sua fala com micro-expressões atentas.',
   },
   thinking: {
     id: 'thinking',

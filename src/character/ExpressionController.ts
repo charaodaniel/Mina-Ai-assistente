@@ -105,6 +105,25 @@ export class ExpressionController {
     return this.applyExpression('sleepy', 'event', 'IDLE_TIMEOUT');
   }
 
+  handleListeningStarted(): ExpressionResolution | null {
+    const expr = this.current.expression;
+    if (expr === 'sleepy' || expr === 'normal') {
+      return this.applyExpression('curious', 'event');
+    }
+    return null;
+  }
+
+  handleListeningStopped(): ExpressionResolution | null {
+    if (
+      this.current.expression === 'curious' &&
+      this.current.source === 'event' &&
+      !this.current.triggerEvent
+    ) {
+      return this.applyExpression('smiling', 'event');
+    }
+    return null;
+  }
+
   handleReturnToNeutral(): ExpressionResolution {
     return this.applyExpression(
       DEFAULT_SAFE_EXPRESSION,

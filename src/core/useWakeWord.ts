@@ -97,6 +97,7 @@ export interface UseWakeWordResult {
   wakeStatus: WakeWordStatus;
   lastHeardPhrase: string | null;
   activateWithUserGesture: (forceEnable?: boolean) => Promise<boolean>;
+  pauseNow: () => void;
 }
 
 const TRIGGER_COOLDOWN_MS = 2800;
@@ -414,10 +415,18 @@ export function useWakeWord({
     [isSupported, startRecognition]
   );
 
+  const pauseNow = useCallback(() => {
+    stopRecognition();
+    if (enabledRef.current && permissionGrantedRef.current) {
+      setWakeStatus('paused');
+    }
+  }, [stopRecognition]);
+
   return {
     isSupported,
     wakeStatus,
     lastHeardPhrase,
     activateWithUserGesture,
+    pauseNow,
   };
 }

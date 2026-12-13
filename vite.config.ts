@@ -93,15 +93,15 @@ export default defineConfig(() => {
             {
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/src/assets/images/'),
-              handler: 'CacheFirst',
+              handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'mina-visual-assets-cache',
+                cacheName: 'mina-visual-assets-cache-v2',
                 expiration: {
                   maxEntries: 30,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },

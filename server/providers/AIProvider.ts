@@ -1,10 +1,14 @@
 import type {
   AIProviderId,
+  AlertCommand,
   AppearancePatch,
   AssistantMode,
   ExpressionId,
+  GroundingSource,
   PersonalityConfig,
   ScreenPerceptionContext,
+  SettingsCommand,
+  TokenUsageSnapshot,
   VisualSnapshot,
 } from '../../src/types/mina.ts';
 
@@ -18,10 +22,15 @@ export interface ProviderGenerateInput {
   history: ProviderConversationTurn[];
   mode: AssistantMode;
   modelId?: string;
+  webSearchEnabled?: boolean;
+  localDateTime?: string;
   personality?: PersonalityConfig;
   memoryFacts?: string[];
+  conversationRecallContext?: string;
+  capabilitiesContext?: string;
   screenContext?: ScreenPerceptionContext;
   visualSnapshot?: VisualSnapshot;
+  usageSummary?: string;
   signal?: AbortSignal;
 }
 
@@ -30,6 +39,11 @@ export interface ProviderGenerateResult {
   model: string;
   expression?: ExpressionId;
   appearancePatch?: AppearancePatch;
+  alertCommand?: AlertCommand;
+  settingsCommand?: SettingsCommand;
+  groundingSources?: GroundingSource[];
+  searchQueries?: string[];
+  usage?: TokenUsageSnapshot;
 }
 
 export interface ProviderTranscribeInput {
@@ -40,6 +54,7 @@ export interface ProviderTranscribeInput {
 export interface ProviderTranscribeResult {
   text: string;
   model: string;
+  usage?: TokenUsageSnapshot;
 }
 
 export interface ProviderSynthesizeInput {
@@ -52,6 +67,7 @@ export interface ProviderSynthesizeResult {
   audioBase64: string;
   mimeType: string;
   model: string;
+  usage?: TokenUsageSnapshot;
 }
 
 /**
@@ -69,7 +85,13 @@ export interface AIProvider {
     input: ProviderGenerateInput,
     onDelta: (chunkText: string) => void,
     onSentiment?: (expression: ExpressionId) => void,
-    onAppearance?: (patch: AppearancePatch) => void
+    onAppearance?: (patch: AppearancePatch) => void,
+    onAlert?: (alertCommand: AlertCommand) => void,
+    onSettings?: (settingsCommand: SettingsCommand) => void,
+    onGrounding?: (info: {
+      groundingSources: GroundingSource[];
+      searchQueries?: string[];
+    }) => void
   ): Promise<ProviderGenerateResult>;
   transcribeAudio?(
     input: ProviderTranscribeInput

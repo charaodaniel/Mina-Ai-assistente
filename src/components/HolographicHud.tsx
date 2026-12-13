@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BarChart3,
+  Bell,
   Brain,
   ChevronDown,
   Clock,
@@ -11,6 +13,7 @@ import {
   MessageCircle,
   MessageSquare,
   Mic,
+  Monitor,
   Palette,
   Settings,
   Shirt,
@@ -26,6 +29,7 @@ import {
   EXPRESSIONS_CATALOG,
   INTERACTION_STATE_LABELS,
 } from '../core/expressionsManager';
+import { wardrobeController } from '../wardrobe/WardrobeController';
 import type {
   AppearanceSettings,
   ExpressionId,
@@ -78,6 +82,15 @@ export function buildHudMenuItems(params: {
       icon: MessageSquare,
       active: activeSection === 'chat',
       onClick: () => onToggleSection('chat'),
+    },
+    {
+      id: 'code',
+      label: 'Monitor',
+      mobileLabel: 'Monitor',
+      subtitle: 'Código e preview web',
+      icon: Monitor,
+      active: activeSection === 'code',
+      onClick: () => onToggleSection('code'),
     },
     {
       id: 'voice',
@@ -151,6 +164,15 @@ export function buildHudMenuItems(params: {
       onClick: () => onToggleSection('history'),
     },
     {
+      id: 'usage',
+      label: 'Consumo',
+      mobileLabel: 'Consumo',
+      subtitle: 'Tokens e requisições API',
+      icon: BarChart3,
+      active: activeSection === 'usage',
+      onClick: () => onToggleSection('usage'),
+    },
+    {
       id: 'settings',
       label: 'Configurações',
       mobileLabel: 'Ajustes',
@@ -212,8 +234,10 @@ interface TopHudHeaderProps {
   activeExpression: ExpressionId;
   interactionState: InteractionState;
   voiceReplyEnabled: boolean;
+  unreadNotifications?: number;
   menuItems: HudMenuItem[];
   onGoHome: () => void;
+  onOpenNotifications?: () => void;
   onToggleOutfit: () => void;
   onToggleVoiceReply: () => void;
   onResetAutoExpression: () => void;
@@ -224,8 +248,10 @@ export function TopHudHeader({
   activeExpression,
   interactionState,
   voiceReplyEnabled,
+  unreadNotifications = 0,
   menuItems,
   onGoHome,
+  onOpenNotifications,
   onToggleOutfit,
   onToggleVoiceReply,
   onResetAutoExpression,
@@ -234,6 +260,7 @@ export function TopHudHeader({
   const menuContainerRef = useRef<HTMLDivElement | null>(null);
 
   const outfit = OUTFIT_CATALOG[appearance.outfitId] ?? OUTFIT_CATALOG.delicate;
+  const skinMeta = wardrobeController.getSkinMeta(appearance.skinId);
   const expressionMeta = EXPRESSIONS_CATALOG[activeExpression];
   const stateMeta = INTERACTION_STATE_LABELS[interactionState];
   const isManualExpression = appearance.expressionOverride !== 'auto';
@@ -265,7 +292,10 @@ export function TopHudHeader({
   }, [menuOpen]);
 
   return (
-    <header className="relative z-30 shrink-0 flex items-center justify-between gap-2.5 sm:gap-4 px-3 pt-3 pb-2 sm:px-5 sm:pt-4 sm:pb-3">
+    <header
+      data-mina-ui="true"
+      className="relative z-30 shrink-0 flex items-center justify-between gap-2 sm:gap-4 px-2.5 pt-[max(0.65rem,env(safe-area-inset-top))] pb-1.5 sm:px-5 sm:pt-[max(0.9rem,env(safe-area-inset-top))] sm:pb-3"
+    >
       {/* Card de identidade superior esquerdo com menu rápido ao clicar no nome */}
       <div ref={menuContainerRef} className="relative min-w-0">
         <div className="min-w-0 flex items-center gap-2.5 sm:gap-3.5 rounded-2xl border border-[#C4A7FF]/28 bg-[#150E2D]/72 px-2.5 py-2 sm:px-3.5 sm:py-2.5 backdrop-blur-xl shadow-[0_0_24px_rgba(139,92,246,0.2)]">
@@ -308,7 +338,7 @@ export function TopHudHeader({
               </span>
             </div>
             <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-[#E5DAFF]/80 truncate">
-              Sua companheira virtual · {outfit.shortLabel}
+              {outfit.shortLabel} · {skinMeta.label.replace(/^\d+\s*·\s*/, '')}
             </p>
           </button>
 
@@ -396,6 +426,23 @@ export function TopHudHeader({
           </span>
         </button>
 
+        {onOpenNotifications && (
+          <button
+            type="button"
+            onClick={onOpenNotifications}
+            title="Alertas e consumo de API"
+            aria-label="Abrir alertas e consumo de API"
+            className="relative inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-xl border border-[#C4A7FF]/25 bg-[#150E2D]/74 px-2.5 text-xs font-medium text-[#E5DAFF] backdrop-blur-xl transition-colors hover:border-[#F5A8D5]/45 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5A8D5]"
+          >
+            <Bell className="h-4 w-4 text-[#C4A7FF]" aria-hidden="true" />
+            {unreadNotifications > 0 && (
+              <span className="font-mono-tabular text-[11px] font-semibold text-[#F5A8D5]">
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
+              </span>
+            )}
+          </button>
+        )}
+
         <PWAInstallButton />
 
         <button
@@ -415,6 +462,7 @@ export function TopHudHeader({
 export function DesktopMenuColumn({ items }: { items: HudMenuItem[] }) {
   return (
     <nav
+      data-mina-ui="true"
       aria-label="Dock de funcionalidades da Mina"
       className="hidden lg:flex shrink-0 w-[212px] xl:w-[228px] flex-col overflow-y-auto mina-scroll py-1"
     >

@@ -1,22 +1,37 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { CharacterViewport } from './character/CharacterViewport';
 import { AppearanceView } from './components/AppearanceView';
 import { BottomComposerBar } from './components/BottomComposerBar';
+import { hitTestMinaStage } from './components/CharacterSprite';
+import { CodeMonitorPanel } from './components/CodeMonitorPanel';
 import { FloatingDialogueOverlay } from './components/FloatingDialogueOverlay';
+import { classifyInteractiveUiContext } from './core/touchInteractionEngine';
 import { HistoryView } from './components/HistoryView';
 import {
   buildHudMenuItems,
   DesktopMenuColumn,
   TopHudHeader,
 } from './components/HolographicHud';
+import { NotificationBanner } from './components/NotificationBanner';
 import { SettingsView } from './components/SettingsView';
+import { UsagePanel } from './components/UsagePanel';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import {
   fetchProviderHealth,
+  REGISTERED_PROVIDERS,
   resetProviderCooldowns,
 } from './core/aiProviderClient';
 import { OUTFIT_CATALOG } from './core/avatarEngine';
 import { useChatManager } from './core/chatManager';
+import {
+  loadCodeWorkspaceState,
+  saveCodeWorkspaceState,
+  type PersistedCodeWorkspaceState,
+} from './core/codeProjectArchive';
+import {
+  extractCodeSnapshotsFromMessages,
+  type CodeWorkspaceSnapshot,
+} from './core/codeWorkspace';
 import {
   loadAppearanceSettings,
   loadAppSettings,
@@ -29,6 +44,12 @@ import {
   markDailyLookPickedToday,
   pickDailyLookPreset,
 } from './core/screenPerception';
+import { formatSettingsChangeSummary } from './core/minaCapabilities';
+import {
+  markAllNotificationsRead,
+  pushMinaNotification,
+  useNotificationCenter,
+} from './core/notificationManager';
 import { useVoiceInput } from './core/voiceInput';
 import { useWakeWord } from './core/useWakeWord';
 import { ActivitiesPanel } from './dock/ActivitiesPanel';
@@ -52,18 +73,26 @@ import type {
   OutfitId,
   PersonalityConfig,
   ProviderHealthStatus,
+  SettingsCommand,
+  TouchImpulse,
 } from './types/mina';
-import { wardrobeController } from './wardrobe/WardrobeController';
+import {
+  OUTFIT_VARIATIONS,
+  resolveTimeLighting,
+  wardrobeController,
+} from './wardrobe/WardrobeController';
 
 const VALID_SECTIONS: NavigationSection[] = [
   'home',
   'chat',
+  'code',
   'appearance',
   'expressions',
   'personality',
   'memory',
   'activities',
   'history',
+  'usage',
   'settings',
 ];
 
@@ -88,22 +117,81 @@ export default function App() {
   const [homeChatMinimized, setHomeChatMinimized] = useState<boolean>(() =>
     loadHomeChatMinimized()
   );
+  const [selectedCodeMessageId, setSelectedCodeMessageId] = useState<string | null>(
+    null
+  );
+  const [isCodeClosed, setIsCodeClosed] = useState(false);
+  const [codeWorkspaceState, setCodeWorkspaceState] =
+    useState<PersistedCodeWorkspaceState>(() => loadCodeWorkspaceState());
+  const [isMonitorExpanded, setIsMonitorExpanded] = useState(false);
+  const [touchImpulse, setTouchImpulse] = useState<TouchImpulse | null>(null);
+  const [tapRipples, setTapRipples] = useState<
+    Array<{ id: number; x: number; y: number; hitCharacter: boolean }>
+  >([]);
+  const pointerDownRef = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    at: number;
+  } | null>(null);
+  const touchSeqRef = useRef(0);
+  const rippleTimersRef = useRef<number[]>([]);
+  const { unreadCount } = useNotificationCenter();
+
+  const appearanceRef = useRef(appearance);
+  appearanceRef.current = appearance;
 
   const applyAppearancePatch = (patch: AppearancePatch | Partial<AppearanceSettings>) => {
-    setAppearance((prev) => {
-      const normalized = wardrobeController.normalizeSelection(
-        { ...prev, ...patch },
-        prev
+    const prev = appearanceRef.current;
+    const normalized = wardrobeController.normalizeSelection(
+      { ...prev, ...patch },
+      prev
+    );
+    setAppearance(normalized);
+
+    if (
+      patch.outfitId !== undefined ||
+      patch.outfitVariationId !== undefined ||
+      patch.skinId !== undefined
+    ) {
+      chat.triggerTransitionAnimation();
+    }
+
+    if (normalized.skinId !== prev.skinId) {
+      const nextSkin = wardrobeController.getSkinMeta(normalized.skinId);
+      const prevSkin = wardrobeController.getSkinMeta(prev.skinId);
+      chat.recordActivity(
+        'environment',
+        `Foi para o ambiente ${nextSkin.label}`,
+        `De ${prevSkin.label} para ${nextSkin.label}`,
+        20_000
       );
-      if (
-        patch.outfitId !== undefined ||
-        patch.outfitVariationId !== undefined ||
-        patch.skinId !== undefined
-      ) {
-        chat.triggerTransitionAnimation();
-      }
-      return normalized;
-    });
+    }
+
+    if (
+      normalized.outfitId !== prev.outfitId ||
+      normalized.outfitVariationId !== prev.outfitVariationId
+    ) {
+      const outfitInfo = OUTFIT_CATALOG[normalized.outfitId] ?? OUTFIT_CATALOG.delicate;
+      const varLabel =
+        OUTFIT_VARIATIONS.find((v) => v.id === normalized.outfitVariationId)?.label ??
+        normalized.outfitVariationId;
+      chat.recordActivity(
+        'outfit',
+        `Trocou para o visual ${outfitInfo.name}`,
+        `Variação: ${varLabel}`,
+        20_000
+      );
+    }
+
+    if (normalized.lightingMode !== prev.lightingMode && normalized.lightingMode) {
+      chat.recordActivity(
+        'environment',
+        `Ajustou a iluminação do cenário (${normalized.lightingMode})`,
+        undefined,
+        20_000
+      );
+    }
   };
 
   const refreshHealth = () => {
@@ -122,12 +210,322 @@ export default function App() {
       });
   };
 
+  const applySettingsCommandFromMina = (cmd: SettingsCommand) => {
+    const appPatch: Partial<AppSettings> = {};
+    const personalityPatch: Partial<PersonalityConfig> = {};
+    const appearancePatch: Partial<AppearanceSettings> = {};
+
+    if (typeof cmd.voiceReplyEnabled === 'boolean') {
+      appPatch.voiceReplyEnabled = cmd.voiceReplyEnabled;
+    }
+    if (cmd.voiceMode === 'local') {
+      appPatch.voiceProvider = 'local';
+      if (!settings.voiceName.startsWith('local:')) {
+        appPatch.voiceName = 'local:F1';
+      }
+    } else if (cmd.voiceMode === 'cloud') {
+      appPatch.voiceProvider = 'auto';
+      if (settings.voiceName.startsWith('local:')) {
+        appPatch.voiceName = 'Leda';
+      }
+    }
+    if (cmd.voiceName) {
+      appPatch.voiceName = cmd.voiceName;
+      if (cmd.voiceName.startsWith('local:')) {
+        appPatch.voiceProvider = 'local';
+      } else if (settings.voiceProvider === 'local') {
+        appPatch.voiceProvider = 'auto';
+      }
+    }
+    if (typeof cmd.voiceVolume === 'number') {
+      appPatch.voiceVolume = cmd.voiceVolume;
+    }
+    if (typeof cmd.localVoiceFallbackEnabled === 'boolean') {
+      appPatch.localVoiceFallbackEnabled = cmd.localVoiceFallbackEnabled;
+    }
+    if (typeof cmd.avoidBrowserNarrator === 'boolean') {
+      appPatch.avoidBrowserNarrator = cmd.avoidBrowserNarrator;
+    }
+    if (typeof cmd.autoSendVoice === 'boolean') {
+      appPatch.autoSendVoice = cmd.autoSendVoice;
+    }
+    if (typeof cmd.wakeWordEnabled === 'boolean') {
+      appPatch.wakeWordEnabled = cmd.wakeWordEnabled;
+    }
+    if (cmd.sttMode) {
+      appPatch.sttMode = cmd.sttMode;
+    }
+    if (typeof cmd.memoryEnabled === 'boolean') {
+      appPatch.memoryEnabled = cmd.memoryEnabled;
+    }
+    if (typeof cmd.persistenceEnabled === 'boolean') {
+      appPatch.persistenceEnabled = cmd.persistenceEnabled;
+    }
+    if (typeof cmd.selfVisionEnabled === 'boolean') {
+      appPatch.selfVisionEnabled = cmd.selfVisionEnabled;
+    }
+    if (typeof cmd.dailyAutoLook === 'boolean') {
+      appPatch.dailyAutoLook = cmd.dailyAutoLook;
+    }
+    if (typeof cmd.webSearchEnabled === 'boolean') {
+      appPatch.webSearchEnabled = cmd.webSearchEnabled;
+    }
+    if (typeof cmd.streamingEnabled === 'boolean') {
+      appPatch.streamingEnabled = cmd.streamingEnabled;
+    }
+    if (typeof cmd.autoFallbackEnabled === 'boolean') {
+      appPatch.autoFallbackEnabled = cmd.autoFallbackEnabled;
+    }
+    if (cmd.activeProvider) {
+      appPatch.activeProvider = cmd.activeProvider;
+    }
+    if (cmd.characterQuality) {
+      appPatch.characterQuality = cmd.characterQuality;
+    }
+    if (typeof cmd.reducedMotion === 'boolean') {
+      appPatch.reducedMotion = cmd.reducedMotion;
+    }
+
+    if (cmd.temperament) personalityPatch.temperament = cmd.temperament;
+    if (cmd.formality) personalityPatch.formality = cmd.formality;
+    if (cmd.conciseness) personalityPatch.conciseness = cmd.conciseness;
+
+    if (typeof cmd.ambientMotion === 'boolean') {
+      appearancePatch.ambientMotion = cmd.ambientMotion;
+    }
+    if (cmd.lightingMode) {
+      appearancePatch.lightingMode = cmd.lightingMode;
+    }
+    if (cmd.poseMode) {
+      appearancePatch.poseMode = cmd.poseMode;
+    }
+
+    if (
+      Object.keys(appPatch).length > 0 ||
+      Object.keys(personalityPatch).length > 0
+    ) {
+      setSettings((prev) => ({
+        ...prev,
+        ...appPatch,
+        ...(Object.keys(personalityPatch).length > 0
+          ? { personality: { ...prev.personality, ...personalityPatch } }
+          : {}),
+      }));
+    }
+
+    if (Object.keys(appearancePatch).length > 0) {
+      setAppearance((prev) =>
+        wardrobeController.normalizeSelection(
+          { ...prev, ...appearancePatch },
+          prev
+        )
+      );
+    }
+
+    if (cmd.openSection) {
+      setActiveSection(cmd.openSection);
+    }
+
+    const summaryList = formatSettingsChangeSummary(cmd);
+    if (summaryList.length > 0) {
+      chat.recordActivity(
+        'settings',
+        `Configuração ajustada: ${summaryList[0]}`,
+        summaryList.length > 1 ? summaryList.slice(1).join(' · ') : undefined,
+        15_000
+      );
+      pushMinaNotification({
+        title: 'Mina · Ajuste aplicado',
+        body: summaryList.join(' · '),
+        category: 'info',
+        severity: 'info',
+        notifyChat: false,
+        tag: 'mina-settings-updated',
+      });
+    }
+  };
+
   const chat = useChatManager(settings, {
     appearance,
     activeSection,
     onApplyAppearancePatch: applyAppearancePatch,
+    onApplySettingsCommand: applySettingsCommandFromMina,
     onProviderFailover: refreshHealth,
+    onCodeGenerated: (messageId) => {
+      setIsCodeClosed(false);
+      setSelectedCodeMessageId(messageId);
+      setActiveSection('code');
+    },
   });
+
+  useEffect(() => {
+    saveCodeWorkspaceState(codeWorkspaceState);
+  }, [codeWorkspaceState]);
+
+  const codeSnapshots = useMemo(() => {
+    const raw = extractCodeSnapshotsFromMessages(
+      chat.messages,
+      chat.streamingMessageId
+    );
+    const deletedSnaps = new Set(codeWorkspaceState.deletedSnapshotIds);
+    const deletedFiles = new Set(codeWorkspaceState.deletedFileIds);
+    const filtered: CodeWorkspaceSnapshot[] = [];
+
+    for (const snap of raw) {
+      if (deletedSnaps.has(snap.id)) continue;
+      const remainingFiles = snap.files.filter((f) => !deletedFiles.has(f.id));
+      if (remainingFiles.length === 0) continue;
+      filtered.push({
+        ...snap,
+        files: remainingFiles,
+        isWebRenderable: remainingFiles.some((f) =>
+          ['html', 'css', 'javascript', 'svg'].includes(f.language)
+        ),
+      });
+    }
+    return filtered;
+  }, [
+    chat.messages,
+    chat.streamingMessageId,
+    codeWorkspaceState.deletedSnapshotIds,
+    codeWorkspaceState.deletedFileIds,
+  ]);
+
+  const openCodeFromBubble = (messageId: string) => {
+    const targetSnapId = `monitor-${messageId}`;
+    setCodeWorkspaceState((prev) => {
+      const hasSnap = prev.deletedSnapshotIds.includes(targetSnapId);
+      const hasFiles = prev.deletedFileIds.some((id) =>
+        id.startsWith(`${messageId}-file-`)
+      );
+      if (!hasSnap && !hasFiles) return prev;
+      return {
+        ...prev,
+        deletedSnapshotIds: prev.deletedSnapshotIds.filter(
+          (id) => id !== targetSnapId
+        ),
+        deletedFileIds: prev.deletedFileIds.filter(
+          (id) => !id.startsWith(`${messageId}-file-`)
+        ),
+      };
+    });
+    setIsCodeClosed(false);
+    setSelectedCodeMessageId(messageId);
+    setActiveSection('code');
+  };
+
+  const handleDeleteSnapshot = (snapshot: CodeWorkspaceSnapshot) => {
+    setCodeWorkspaceState((prev) => {
+      const nextOverrides = { ...prev.editedOverrides };
+      for (const f of snapshot.files) {
+        delete nextOverrides[f.id];
+      }
+      const deletedSnapshotIds = prev.deletedSnapshotIds.includes(snapshot.id)
+        ? prev.deletedSnapshotIds
+        : [...prev.deletedSnapshotIds, snapshot.id];
+      return {
+        ...prev,
+        deletedSnapshotIds,
+        editedOverrides: nextOverrides,
+      };
+    });
+    if (selectedCodeMessageId === snapshot.messageId) {
+      setSelectedCodeMessageId(null);
+    }
+  };
+
+  const handleDeletePreviousSnapshots = (keepSnapshotId: string) => {
+    setCodeWorkspaceState((prev) => {
+      const nextOverrides = { ...prev.editedOverrides };
+      const toDelete: string[] = [];
+      for (const snap of codeSnapshots) {
+        if (snap.id === keepSnapshotId) continue;
+        toDelete.push(snap.id);
+        for (const f of snap.files) {
+          delete nextOverrides[f.id];
+        }
+      }
+      if (toDelete.length === 0) return prev;
+      const merged = Array.from(
+        new Set([...prev.deletedSnapshotIds, ...toDelete])
+      );
+      return {
+        ...prev,
+        deletedSnapshotIds: merged,
+        editedOverrides: nextOverrides,
+      };
+    });
+  };
+
+  const handleClearAllSnapshots = () => {
+    setCodeWorkspaceState((prev) => {
+      const nextOverrides = { ...prev.editedOverrides };
+      const toDelete = codeSnapshots.map((s) => s.id);
+      for (const snap of codeSnapshots) {
+        for (const f of snap.files) {
+          delete nextOverrides[f.id];
+        }
+      }
+      return {
+        ...prev,
+        deletedSnapshotIds: Array.from(
+          new Set([...prev.deletedSnapshotIds, ...toDelete])
+        ),
+        editedOverrides: nextOverrides,
+      };
+    });
+    setSelectedCodeMessageId(null);
+    setIsCodeClosed(false);
+  };
+
+  const handleDeleteCodeFile = (
+    snapshot: CodeWorkspaceSnapshot,
+    fileId: string
+  ) => {
+    const remainingCount = snapshot.files.filter((f) => f.id !== fileId).length;
+    setCodeWorkspaceState((prev) => {
+      const nextOverrides = { ...prev.editedOverrides };
+      delete nextOverrides[fileId];
+      const deletedFileIds = prev.deletedFileIds.includes(fileId)
+        ? prev.deletedFileIds
+        : [...prev.deletedFileIds, fileId];
+      const deletedSnapshotIds =
+        remainingCount === 0 && !prev.deletedSnapshotIds.includes(snapshot.id)
+          ? [...prev.deletedSnapshotIds, snapshot.id]
+          : prev.deletedSnapshotIds;
+      return {
+        ...prev,
+        deletedFileIds,
+        deletedSnapshotIds,
+        editedOverrides: nextOverrides,
+      };
+    });
+    if (remainingCount === 0 && selectedCodeMessageId === snapshot.messageId) {
+      setSelectedCodeMessageId(null);
+    }
+  };
+
+  const handleChangeFileCode = (fileId: string, nextCode: string) => {
+    setCodeWorkspaceState((prev) => ({
+      ...prev,
+      editedOverrides: {
+        ...prev.editedOverrides,
+        [fileId]: nextCode,
+      },
+    }));
+  };
+
+  const handleResetFileCode = (fileId: string) => {
+    setCodeWorkspaceState((prev) => {
+      if (!(fileId in prev.editedOverrides)) return prev;
+      const nextOverrides = { ...prev.editedOverrides };
+      delete nextOverrides[fileId];
+      return {
+        ...prev,
+        editedOverrides: nextOverrides,
+      };
+    });
+  };
 
   useEffect(() => {
     saveAppearanceSettings(appearance);
@@ -141,12 +539,23 @@ export default function App() {
   useEffect(() => {
     if (settings.dailyAutoLook && !hasPickedDailyLookToday()) {
       const preset = pickDailyLookPreset(appearance.outfitId);
-      setAppearance((prev) =>
-        wardrobeController.normalizeSelection({ ...prev, ...preset }, prev)
+      const prev = appearanceRef.current;
+      const normalized = wardrobeController.normalizeSelection(
+        { ...prev, ...preset },
+        prev
       );
+      setAppearance(normalized);
       markDailyLookPickedToday();
+      const outfitInfo = OUTFIT_CATALOG[normalized.outfitId] ?? OUTFIT_CATALOG.delicate;
+      const skinInfo = wardrobeController.getSkinMeta(normalized.skinId);
+      chat.recordActivity(
+        'outfit',
+        `Escolheu o visual diário automático: ${outfitInfo.name}`,
+        `Ambiente: ${skinInfo.label}`,
+        60_000
+      );
     }
-  }, [settings.dailyAutoLook, appearance.outfitId]);
+  }, [settings.dailyAutoLook, appearance.outfitId, chat.recordActivity]);
 
   useEffect(() => {
     saveDockState(activeSection);
@@ -173,6 +582,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      for (const timerId of rippleTimersRef.current) {
+        window.clearTimeout(timerId);
+      }
+      rippleTimersRef.current = [];
+    };
+  }, []);
+
+  useEffect(() => {
     if (activeSection === 'settings') {
       refreshHealth();
     }
@@ -190,6 +608,7 @@ export default function App() {
   const expressionMeta = EXPRESSIONS_CATALOG[activeExpression];
   const outfit = OUTFIT_CATALOG[appearance.outfitId] ?? OUTFIT_CATALOG.delicate;
   const skinMeta = wardrobeController.getSkinMeta(appearance.skinId);
+  const timeLighting = resolveTimeLighting(appearance.lightingMode);
 
   const isMinaBusyForMic =
     chat.interactionState === 'thinking' ||
@@ -197,11 +616,16 @@ export default function App() {
     chat.isSynthesizingVoice ||
     chat.isPlayingVoice;
 
+  const pauseWakeWordRef = useRef<() => void>(() => {});
+
   const voice = useVoiceInput({
     providerId: settings.activeProvider,
     sttMode: settings.sttMode,
     autoFallbackEnabled: settings.autoFallbackEnabled,
     isAssistantBusy: isMinaBusyForMic,
+    onBeforeStartVoice: () => {
+      pauseWakeWordRef.current();
+    },
     onListeningChange: chat.setListeningState,
     onSttStatus: setSttStatusNotice,
     onError: (msg) => setVoiceInputError(msg),
@@ -210,9 +634,15 @@ export default function App() {
       if (meta?.fromHandsFree || settings.autoSendVoice) {
         await chat.sendMessage(transcript);
       } else {
-        setDraft((prev) =>
-          prev.trim() ? `${prev.trim()} ${transcript}` : transcript
-        );
+        setDraft((prev) => {
+          const cleanPrev = prev.trim();
+          const cleanNext = transcript.trim();
+          if (!cleanPrev) return cleanNext;
+          if (cleanPrev.toLowerCase().endsWith(cleanNext.toLowerCase())) {
+            return cleanPrev;
+          }
+          return `${cleanPrev} ${cleanNext}`;
+        });
       }
     },
   });
@@ -230,6 +660,8 @@ export default function App() {
       await chat.sendMessage(spokenText);
     },
   });
+
+  pauseWakeWordRef.current = wakeWord.pauseNow;
 
   const handleToggleWakeWord = () => {
     setVoiceInputError(null);
@@ -260,10 +692,13 @@ export default function App() {
 
   const handleToggleOutfit = () => {
     const order: OutfitId[] = [
+      'trabalho',
+      'dia-a-dia',
+      'noite',
+      'dormir',
       'delicate',
       'delicate-full',
       'futuristic',
-      'futuristic-combat',
       'led-matrix',
     ];
     const currentIndex = order.indexOf(appearance.outfitId);
@@ -299,6 +734,110 @@ export default function App() {
     void voice.toggleHandsFree();
   };
 
+  const isInteractiveUiTarget = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest(
+        'button, a, input, textarea, select, label, [role="button"], [role="menuitem"], [role="switch"], [data-mina-ui="true"]'
+      )
+    );
+  };
+
+  const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (isInteractiveUiTarget(e.target)) {
+      pointerDownRef.current = null;
+      return;
+    }
+    if (activeSection !== 'home') return;
+    pointerDownRef.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      at: Date.now(),
+    };
+  };
+
+  const handleStagePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = pointerDownRef.current;
+    pointerDownRef.current = null;
+
+    if (isInteractiveUiTarget(e.target)) {
+      const targetEl = e.target instanceof Element ? e.target : null;
+      const aria = targetEl?.closest('button')?.getAttribute('aria-label') ?? '';
+      if (
+        aria === 'Fechar reação espontânea' ||
+        aria === 'Enviar mensagem' ||
+        aria === 'Interromper geração'
+      ) {
+        return;
+      }
+      const uiMeta = classifyInteractiveUiContext(e.target);
+      if (
+        uiMeta &&
+        uiMeta.uiContext !== 'mic' &&
+        uiMeta.uiContext !== 'chat' &&
+        chat.interactionState === 'idle'
+      ) {
+        touchSeqRef.current += 1;
+        const nextId = touchSeqRef.current;
+        const vw = Math.max(1, window.innerWidth);
+        const vh = Math.max(1, window.innerHeight);
+        setTouchImpulse({
+          id: nextId,
+          region: 'ui',
+          u: Math.max(0, Math.min(1, e.clientX / vw)),
+          v: Math.max(0, Math.min(1, e.clientY / vh)),
+          clientX: e.clientX,
+          clientY: e.clientY,
+          timestamp: Date.now(),
+        });
+        chat.triggerTouchReaction('ui', uiMeta);
+      }
+      return;
+    }
+
+    if (!start || start.id !== e.pointerId || activeSection !== 'home') return;
+
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (dx * dx + dy * dy > 100 || Date.now() - start.at > 650) {
+      return;
+    }
+
+    const hit = hitTestMinaStage(e.clientX, e.clientY);
+    touchSeqRef.current += 1;
+    const nextId = touchSeqRef.current;
+
+    setTouchImpulse({
+      id: nextId,
+      region: hit.region,
+      u: hit.u,
+      v: hit.v,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      timestamp: Date.now(),
+    });
+
+    if (!settings.reducedMotion) {
+      setTapRipples((prev) => [
+        ...prev.slice(-3),
+        {
+          id: nextId,
+          x: e.clientX,
+          y: e.clientY,
+          hitCharacter: hit.hitCharacter,
+        },
+      ]);
+      const timerId = window.setTimeout(() => {
+        setTapRipples((prev) => prev.filter((item) => item.id !== nextId));
+      }, 560);
+      rippleTimersRef.current.push(timerId);
+    }
+
+    chat.triggerTouchReaction(hit.region);
+  };
+
   const menuItems = buildHudMenuItems({
     activeSection,
     isListeningMic: voice.voiceStatus === 'recording',
@@ -308,19 +847,21 @@ export default function App() {
   });
 
   const bottomQuickMenuItems = menuItems.filter((item) =>
-    ['chat', 'appearance', 'expressions', 'memory', 'settings'].includes(
+    ['chat', 'code', 'appearance', 'expressions', 'memory', 'settings'].includes(
       item.id
     )
   );
 
   const isDrawerSection = activeSection !== 'home';
   const isWideDrawer =
+    activeSection === 'code' ||
     activeSection === 'history' ||
     activeSection === 'appearance' ||
     activeSection === 'expressions' ||
     activeSection === 'personality' ||
     activeSection === 'memory' ||
     activeSection === 'activities' ||
+    activeSection === 'usage' ||
     activeSection === 'settings';
 
   const showAmbientParticles =
@@ -329,7 +870,7 @@ export default function App() {
     settings.characterQuality !== 'eco';
 
   return (
-    <div className="relative flex h-[100dvh] w-full flex-col overflow-hidden bg-[#0B0818] text-[#F5F0FF]">
+    <div className="fixed inset-0 flex h-full w-full flex-col overflow-hidden bg-[#0B0818] text-[#F5F0FF]">
       {/* Camada 1: Cenário completo do quarto virtual com skin selecionada */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         {!roomBgError && (
@@ -339,13 +880,17 @@ export default function App() {
             aria-hidden="true"
             referrerPolicy="no-referrer"
             onError={() => setRoomBgError(true)}
-            style={{ filter: skinMeta.roomFilter }}
+            style={{ filter: `${skinMeta.roomFilter} ${timeLighting.cssFilter}` }}
             className="h-full w-full object-cover transition-all duration-500"
           />
         )}
         <div
           aria-hidden="true"
           className={`absolute inset-0 bg-gradient-to-b ${skinMeta.overlayGradient} transition-colors duration-500`}
+        />
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 bg-gradient-to-b ${timeLighting.tintClass} transition-colors duration-500`}
         />
         <div
           aria-hidden="true"
@@ -378,23 +923,58 @@ export default function App() {
         activeExpression={activeExpression}
         activeAnimation={chat.activeAnimation}
         interactionState={chat.interactionState}
+        temperament={settings.personality.temperament}
         reducedMotion={settings.reducedMotion}
         characterQuality={settings.characterQuality}
         isDrawerSection={isDrawerSection}
         isWideDrawer={isWideDrawer}
+        isCodeMonitor={activeSection === 'code'}
+        isMonitorExpanded={isMonitorExpanded}
         speechAmplitude={chat.speechAmplitude}
+        listeningAudioLevel={
+          voice.voiceStatus === 'recording' || voice.handsFreeActive
+            ? voice.audioLevel
+            : 0
+        }
         mouthState={chat.mouthState}
+        touchImpulse={touchImpulse}
       />
 
+      {/* Ondas visuais transitórias do toque no cenário ou na Mina */}
+      {tapRipples.map((ripple) => (
+        <span
+          key={ripple.id}
+          aria-hidden="true"
+          style={{ left: ripple.x, top: ripple.y }}
+          className={`mina-touch-ripple pointer-events-none fixed z-15 h-12 w-12 rounded-full border ${
+            ripple.hitCharacter
+              ? 'border-[#F5A8D5]/75 bg-[#F5A8D5]/18 shadow-[0_0_20px_rgba(245,168,213,0.45)]'
+              : 'border-[#C4A7FF]/60 bg-[#C4A7FF]/12 shadow-[0_0_16px_rgba(196,167,255,0.3)]'
+          }`}
+        />
+      ))}
+
       {/* Camada 3: Interface holográfica preservada em 3 faixas sem colisões */}
-      <div className="relative z-20 flex h-full w-full flex-col overflow-hidden">
+      <div
+        onPointerDown={handleStagePointerDown}
+        onPointerUp={handleStagePointerUp}
+        onPointerCancel={() => {
+          pointerDownRef.current = null;
+        }}
+        className="relative z-20 flex h-full w-full flex-col overflow-hidden"
+      >
         <TopHudHeader
           appearance={appearance}
           activeExpression={activeExpression}
           interactionState={chat.interactionState}
           voiceReplyEnabled={settings.voiceReplyEnabled}
+          unreadNotifications={unreadCount}
           menuItems={menuItems}
           onGoHome={() => setActiveSection('home')}
+          onOpenNotifications={() => {
+            markAllNotificationsRead();
+            setActiveSection('usage');
+          }}
           onToggleOutfit={handleToggleOutfit}
           onToggleVoiceReply={() =>
             updateSettings({ voiceReplyEnabled: !settings.voiceReplyEnabled })
@@ -413,6 +993,7 @@ export default function App() {
                 messages={chat.messages}
                 interactionState={chat.interactionState}
                 streamingMessageId={chat.streamingMessageId}
+                spontaneousReaction={chat.spontaneousReaction}
                 errorMessage={voiceInputError || chat.errorMessage}
                 voiceOutputError={chat.voiceOutputError}
                 infoNotice={sttStatusNotice || chat.activeProviderNotice}
@@ -431,7 +1012,9 @@ export default function App() {
                   setVoiceInputError(null);
                   chat.dismissError();
                 }}
+                onDismissSpontaneousReaction={chat.dismissSpontaneousReaction}
                 onReplayVoiceMessage={chat.replayVoiceMessage}
+                onOpenCodeMonitor={openCodeFromBubble}
               />
             )}
 
@@ -457,11 +1040,58 @@ export default function App() {
                   chat.dismissError();
                 }}
                 onReplayVoiceMessage={chat.replayVoiceMessage}
+                onOpenCodeMonitor={openCodeFromBubble}
+                responseConciseness={settings.personality.conciseness}
+                onChangeConciseness={(conciseness) =>
+                  updatePersonality({ conciseness })
+                }
               />
             )}
 
             {isWideDrawer && (
-              <div className="mina-scroll h-full min-h-0 w-full lg:max-w-[580px] xl:max-w-[640px] overflow-y-auto rounded-2xl pr-0.5">
+              <div
+                data-mina-ui="true"
+                className={`mina-scroll h-full min-h-0 w-full rounded-2xl pr-0.5 ${
+                  activeSection === 'code'
+                    ? `overflow-hidden ${
+                        isMonitorExpanded
+                          ? 'lg:max-w-[min(940px,calc(100vw-276px))]'
+                          : 'lg:max-w-[660px] xl:max-w-[740px]'
+                      }`
+                    : 'lg:max-w-[580px] xl:max-w-[640px] overflow-y-auto'
+                }`}
+              >
+                {activeSection === 'code' && (
+                  <CodeMonitorPanel
+                    snapshots={codeSnapshots}
+                    selectedMessageId={selectedCodeMessageId}
+                    isCodeClosed={isCodeClosed}
+                    onSelectMessageId={(msgId) => {
+                      setIsCodeClosed(false);
+                      setSelectedCodeMessageId(msgId);
+                    }}
+                    onCloseCode={() => {
+                      setIsCodeClosed(true);
+                      setSelectedCodeMessageId(null);
+                    }}
+                    onDeleteSnapshot={handleDeleteSnapshot}
+                    onDeletePreviousSnapshots={handleDeletePreviousSnapshots}
+                    onClearAllSnapshots={handleClearAllSnapshots}
+                    onDeleteFile={handleDeleteCodeFile}
+                    editedOverrides={codeWorkspaceState.editedOverrides}
+                    onChangeFileCode={handleChangeFileCode}
+                    onResetFileCode={handleResetFileCode}
+                    isExpanded={isMonitorExpanded}
+                    onToggleExpanded={() => setIsMonitorExpanded((prev) => !prev)}
+                    onClose={() => setActiveSection('home')}
+                    onOpenChat={() => setActiveSection('chat')}
+                    onRequestCodeSample={async (prompt) => {
+                      setIsCodeClosed(false);
+                      await chat.sendMessage(prompt);
+                    }}
+                  />
+                )}
+
                 {activeSection === 'history' && (
                   <div className="rounded-2xl border border-[#C4A7FF]/22 bg-[#130C28]/82 p-4 sm:p-5 backdrop-blur-xl shadow-[0_18px_48px_rgba(8,5,18,0.65)]">
                     <HistoryView
@@ -545,11 +1175,44 @@ export default function App() {
 
                 {activeSection === 'activities' && (
                   <ActivitiesPanel
-                    onStartConversationPrompt={async (prompt) => {
+                    currentEnvironmentId={appearance.skinId}
+                    onVisitEnvironment={(skinId, outfitId) =>
+                      applyAppearancePatch(
+                        outfitId ? { skinId, outfitId } : { skinId }
+                      )
+                    }
+                    onStartConversationPrompt={async (prompt, activityTitle) => {
+                      chat.recordActivity(
+                        'activity',
+                        activityTitle
+                          ? `Iniciou atividade "${activityTitle}"`
+                          : 'Iniciou interação pelo painel de Atividades',
+                        prompt.slice(0, 120),
+                        20_000
+                      );
                       setActiveSection('chat');
                       await chat.sendMessage(prompt);
                     }}
                     onStartVoice={handleToggleMic}
+                  />
+                )}
+
+                {activeSection === 'usage' && (
+                  <UsagePanel
+                    activeProviderLabel={
+                      health?.providers?.find(
+                        (p) => p.id === settings.activeProvider
+                      )?.label ??
+                      REGISTERED_PROVIDERS.find(
+                        (p) => p.id === settings.activeProvider
+                      )?.label
+                    }
+                    onAskMinaAboutUsage={() => {
+                      setActiveSection('chat');
+                      void chat.sendMessage(
+                        'Mina, pode me resumir como está o nosso gasto de tokens e requisições na API entre consultas, voz e transcrição?'
+                      );
+                    }}
                   />
                 )}
 
@@ -569,6 +1232,7 @@ export default function App() {
                       onResetCooldowns={handleResetCooldowns}
                       onUpdateSettings={updateSettings}
                       onUpdateAppearance={updateAppearance}
+                      onOpenUsage={() => setActiveSection('usage')}
                     />
                   </div>
                 )}
@@ -580,13 +1244,18 @@ export default function App() {
         </main>
 
         {/* Rodapé em fluxo: barra de mensagem e atalhos */}
-        <footer className="shrink-0 px-3 pt-2 pb-3 sm:px-5 sm:pb-4">
+        <footer
+          data-mina-ui="true"
+          className="shrink-0 px-2.5 pt-1.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] sm:px-5 sm:pt-2 sm:pb-[max(1rem,env(safe-area-inset-bottom))]"
+        >
           <BottomComposerBar
             voiceStatus={voice.voiceStatus}
             handsFreeActive={voice.handsFreeActive}
             handsFreePhase={voice.handsFreePhase}
             elapsedSeconds={voice.elapsedSeconds}
             audioLevel={voice.audioLevel}
+            liveTranscript={voice.liveTranscript}
+            sttMode={settings.sttMode}
             isMicSupported={voice.isSupported}
             isBusy={
               chat.interactionState === 'thinking' ||
@@ -608,6 +1277,12 @@ export default function App() {
           />
         </footer>
       </div>
+      <NotificationBanner
+        onOpenUsage={() => {
+          markAllNotificationsRead();
+          setActiveSection('usage');
+        }}
+      />
       <OfflineIndicator />
     </div>
   );

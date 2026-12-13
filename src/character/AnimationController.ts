@@ -12,19 +12,19 @@ export const ANIMATION_CATALOG: Record<CharacterAnimationState, AnimationMeta> =
   idle: {
     id: 'idle',
     label: 'Repouso',
-    description: 'Respiração natural e presença tranquila no quarto virtual.',
+    description: 'Mina em pé com cabelo balançando suavemente, respiração e postura natural.',
     className: 'mina-breathing',
   },
   talking: {
     id: 'talking',
     label: 'Conversando',
-    description: 'Movimento expressivo suave enquanto a Mina responde.',
+    description: 'Aceno de cabeça, gestos suaves e cabelo ao vento enquanto a Mina responde.',
     className: 'mina-talking',
   },
   thinking: {
     id: 'thinking',
     label: 'Pensando',
-    description: 'Leve oscilação reflexiva enquanto aguarda a resposta.',
+    description: 'Inclinação curiosa de cabeça e movimento leve enquanto elabora a resposta.',
     className: 'mina-thinking',
   },
   greeting: {

@@ -12,21 +12,31 @@ import type {
   CharacterAnimationState,
   ChatMessage,
   ExpressionId,
+  GroundingSource,
   InteractionState,
+  InteractiveUiContext,
   MemoryFact,
   NavigationSection,
   SavedConversationSession,
   ScreenPerceptionContext,
+  SettingsCommand,
+  SpontaneousReaction,
+  TouchRegion,
   VisualSnapshot,
   VoiceName,
   VoiceProviderId,
 } from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
+import {
+  touchInteractionEngine,
+  type TouchReactionResult,
+} from './touchInteractionEngine';
 import { getVoiceMeta } from './voiceCatalog';
 import {
   archiveConversationSession,
   clearAllSavedSessions,
   clearStoredConversation,
+  DEFAULT_APPEARANCE,
   deleteSavedSession,
   loadConversation,
   loadSavedSessions,
@@ -35,17 +45,62 @@ import {
 import { eventBus } from './eventBus';
 import { inferExpressionFromText } from './expressionsManager';
 import {
+  extractCodeSnapshotsFromMessages,
+  messageHasCodeBlocks,
+  stripCodeForSpeech,
+} from './codeWorkspace';
+import {
+  clearActivityEvents,
+  describeTouchActivity,
+  loadActivityEvents,
+  recordActivityEvent,
+  type MinaActivityEvent,
+  type MinaActivityKind,
+} from './activityMemory';
+import {
+  buildConversationRecallContext,
   extractExplicitMemoryCandidate,
   sessionMemoryEngine,
 } from './memoryEngine';
+import {
+  buildCapabilitiesAndSettingsContext,
+  detectClientSideSettingsFallback,
+  shouldAttachCapabilitiesContext,
+} from './minaCapabilities';
 import {
   buildScreenPerceptionContext,
   captureMinaVisualSnapshot,
   shouldAttachVisualSnapshot,
 } from './screenPerception';
+import {
+  applyAlertCommandFromMina,
+  detectClientSideAlertFallback,
+  subscribeChatAlertEvents,
+} from './notificationManager';
+import { formatUsageSummaryForMina, recordUsageEvent } from './usageTracker';
 import { useVoiceOutput } from './voiceOutput';
 
 const IDLE_SLEEP_TIMEOUT_MS = 90_000;
+
+function shouldAttachUsageContext(message: string): boolean {
+  return /token|consumo|gasto|gastamo|gastou|requisi[cç]|cota|limite|porcent|alerta|notifica|avisa|\buso\b|api\b/i.test(
+    message
+  );
+}
+
+function formatLocalDateTimeForGrounding(): string {
+  try {
+    const now = new Date();
+    const formatted = new Intl.DateTimeFormat('pt-BR', {
+      dateStyle: 'full',
+      timeStyle: 'short',
+    }).format(now);
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return tz ? `${formatted} (${tz})` : formatted;
+  } catch {
+    return new Date().toISOString();
+  }
+}
 
 export interface UseChatManagerResult {
   messages: ChatMessage[];
@@ -59,6 +114,7 @@ export interface UseChatManagerResult {
   voiceOutputError: string | null;
   activeProviderNotice: string | null;
   streamingMessageId: string | null;
+  spontaneousReaction: SpontaneousReaction | null;
   speakingMessageId: string | null;
   isSynthesizingVoice: boolean;
   isPlayingVoice: boolean;
@@ -76,6 +132,7 @@ export interface UseChatManagerResult {
   removeMemoryFact: (id: string) => void;
   clearAllMemoryFacts: () => void;
   dismissError: () => void;
+  dismissSpontaneousReaction: () => void;
   setListeningState: (isListening: boolean) => void;
   replayVoiceMessage: (message: ChatMessage) => Promise<void>;
   previewVoice: (
@@ -85,13 +142,25 @@ export interface UseChatManagerResult {
   ) => Promise<void>;
   stopVoicePlayback: () => void;
   triggerTransitionAnimation: () => void;
+  triggerTouchReaction: (
+    region: TouchRegion,
+    context?: { uiContext?: InteractiveUiContext; uiLabel?: string }
+  ) => TouchReactionResult | null;
+  recordActivity: (
+    kind: MinaActivityKind,
+    summary: string,
+    detail?: string,
+    dedupeWindowMs?: number
+  ) => void;
 }
 
 export interface UseChatManagerOptions {
   appearance?: AppearanceSettings;
   activeSection?: NavigationSection;
   onApplyAppearancePatch?: (patch: AppearancePatch) => void;
+  onApplySettingsCommand?: (cmd: SettingsCommand) => void;
   onProviderFailover?: () => void;
+  onCodeGenerated?: (messageId: string) => void;
 }
 
 export function useChatManager(
@@ -107,6 +176,9 @@ export function useChatManager(
   const [memoryFacts, setMemoryFacts] = useState<MemoryFact[]>(() =>
     sessionMemoryEngine.listFacts()
   );
+  const [activityEvents, setActivityEvents] = useState<MinaActivityEvent[]>(
+    () => loadActivityEvents(settings.persistenceEnabled)
+  );
   const [interactionState, setInteractionState] =
     useState<InteractionState>('idle');
   const [autoExpression, setAutoExpression] =
@@ -121,6 +193,8 @@ export function useChatManager(
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(
     null
   );
+  const [spontaneousReaction, setSpontaneousReaction] =
+    useState<SpontaneousReaction | null>(null);
 
   const expressionControllerRef = useRef(new ExpressionController());
   const [lastExpressionResolution, setLastExpressionResolution] =
@@ -130,11 +204,18 @@ export function useChatManager(
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const lastUserTextRef = useRef<string | null>(null);
+  const interactionStateRef = useRef(interactionState);
+  interactionStateRef.current = interactionState;
   const idleTimerRef = useRef<number | null>(null);
   const sleepTimerRef = useRef<number | null>(null);
   const transitionTimerRef = useRef<number | null>(null);
+  const touchAnimTimerRef = useRef<number | null>(null);
+  const spontaneousTimerRef = useRef<number | null>(null);
   const lastSnapshotSignatureRef = useRef<string | null>(null);
   const appliedLookThisTurnRef = useRef(false);
+  const appliedAlertThisTurnRef = useRef(false);
+  const appliedSettingsThisTurnRef = useRef(false);
+  const notifiedCodeThisTurnRef = useRef(false);
 
   const appearanceSignature = options?.appearance
     ? `${options.appearance.outfitId}:${options.appearance.outfitVariationId}:${options.appearance.skinId}:${options.appearance.framing}`
@@ -204,6 +285,16 @@ export function useChatManager(
     saveConversation(settings.mode, messages, settings.persistenceEnabled);
   }, [messages, settings.mode, settings.persistenceEnabled]);
 
+  const prevPersistenceRef = useRef(settings.persistenceEnabled);
+  useEffect(() => {
+    if (prevPersistenceRef.current && !settings.persistenceEnabled) {
+      setActivityEvents(clearActivityEvents());
+    } else if (!prevPersistenceRef.current && settings.persistenceEnabled) {
+      setActivityEvents(loadActivityEvents(true));
+    }
+    prevPersistenceRef.current = settings.persistenceEnabled;
+  }, [settings.persistenceEnabled]);
+
   useEffect(() => {
     if (!settings.voiceReplyEnabled) {
       voiceOutput.stopSpeaking();
@@ -224,8 +315,83 @@ export function useChatManager(
       if (transitionTimerRef.current !== null) {
         window.clearTimeout(transitionTimerRef.current);
       }
+      if (touchAnimTimerRef.current !== null) {
+        window.clearTimeout(touchAnimTimerRef.current);
+      }
+      if (spontaneousTimerRef.current !== null) {
+        window.clearTimeout(spontaneousTimerRef.current);
+      }
     };
   }, [resetSleepTimer]);
+
+  const settingsModeRef = useRef(settings.mode);
+  settingsModeRef.current = settings.mode;
+  const voiceReplyRef = useRef(settings.voiceReplyEnabled);
+  voiceReplyRef.current = settings.voiceReplyEnabled;
+  const voiceOutputRef = useRef(voiceOutput);
+  voiceOutputRef.current = voiceOutput;
+
+  useEffect(() => {
+    return subscribeChatAlertEvents((notification, speakText) => {
+      const alertMsgId = `mina-alert-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
+      const expr: ExpressionId =
+        notification.severity === 'warning' ? 'surprised' : 'smiling';
+      const alertMessage: ChatMessage = {
+        id: alertMsgId,
+        role: 'assistant',
+        content: `${notification.title}\n${notification.body}`,
+        timestamp: notification.timestamp,
+        mode: settingsModeRef.current,
+        expressionHint: expr,
+      };
+      setMessages((prev) => [...prev, alertMessage]);
+      eventBus.emit('dialogue:message', alertMessage);
+
+      if (
+        voiceReplyRef.current &&
+        speakText &&
+        !voiceOutputRef.current.isPlaying &&
+        !voiceOutputRef.current.isSynthesizing
+      ) {
+        window.setTimeout(() => {
+          if (
+            voiceReplyRef.current &&
+            !voiceOutputRef.current.isPlaying &&
+            !voiceOutputRef.current.isSynthesizing
+          ) {
+            void voiceOutputRef.current.speakMessage(
+              alertMsgId,
+              speakText,
+              expr
+            );
+          }
+        }, 1200);
+      }
+    });
+  }, []);
+
+  const recordActivity = useCallback(
+    (
+      kind: MinaActivityKind,
+      summary: string,
+      detail?: string,
+      dedupeWindowMs?: number
+    ) => {
+      setActivityEvents(
+        recordActivityEvent({
+          mode: settings.mode,
+          kind,
+          summary,
+          detail,
+          persistenceEnabled: settings.persistenceEnabled,
+          dedupeWindowMs,
+        })
+      );
+    },
+    [settings.mode, settings.persistenceEnabled]
+  );
 
   const triggerTransitionAnimation = useCallback(() => {
     if (transitionTimerRef.current !== null) {
@@ -236,6 +402,132 @@ export function useChatManager(
       setActiveAnimation((prev) => (prev === 'transition' ? 'idle' : prev));
     }, 450);
   }, []);
+
+  const dismissSpontaneousReaction = useCallback(() => {
+    if (spontaneousTimerRef.current !== null) {
+      window.clearTimeout(spontaneousTimerRef.current);
+      spontaneousTimerRef.current = null;
+    }
+    setSpontaneousReaction(null);
+  }, []);
+
+  const triggerTouchReaction = useCallback(
+    (
+      region: TouchRegion,
+      context?: { uiContext?: InteractiveUiContext; uiLabel?: string }
+    ): TouchReactionResult | null => {
+      if (interactionState === 'thinking' || streamingMessageId !== null) {
+        return null;
+      }
+
+      resetSleepTimer();
+
+      const reaction = touchInteractionEngine.triggerReaction({
+        region,
+        personality: settings.personality,
+        currentExpression: autoExpression,
+        interactionState,
+        outfitId: options?.appearance?.outfitId ?? 'dia-a-dia',
+        skinId: options?.appearance?.skinId ?? 'tokyo-night',
+        uiContext: context?.uiContext,
+        uiLabel: context?.uiLabel,
+      });
+
+      const res = expressionControllerRef.current.applyExpression(
+        reaction.expression,
+        'event'
+      );
+      updateExpressionResolution(res);
+
+      eventBus.emit('character:touch-reaction', {
+        id: reaction.id,
+        region: reaction.region,
+        expression: reaction.expression,
+        animation: reaction.animation,
+        visualOnly: reaction.visualOnly,
+        streakCount: reaction.streakCount,
+        text: reaction.text,
+      });
+
+      if (touchAnimTimerRef.current !== null) {
+        window.clearTimeout(touchAnimTimerRef.current);
+      }
+
+      if (interactionState !== 'speaking') {
+        setActiveAnimation(reaction.animation);
+        touchAnimTimerRef.current = window.setTimeout(() => {
+          setActiveAnimation((prev) =>
+            prev === reaction.animation &&
+            interactionStateRef.current !== 'speaking'
+              ? 'idle'
+              : prev
+          );
+        }, 1450);
+      }
+
+      if (!reaction.visualOnly && reaction.text) {
+        const nowTs = Date.now();
+        setSpontaneousReaction({
+          id: reaction.id,
+          region: reaction.region,
+          expression: reaction.expression,
+          animation: reaction.animation,
+          text: reaction.text,
+          timestamp: nowTs,
+          durationMs: reaction.durationMs,
+          streakCount: reaction.streakCount,
+        });
+
+        if (spontaneousTimerRef.current !== null) {
+          window.clearTimeout(spontaneousTimerRef.current);
+        }
+        spontaneousTimerRef.current = window.setTimeout(() => {
+          setSpontaneousReaction((prev) =>
+            prev?.id === reaction.id ? null : prev
+          );
+          spontaneousTimerRef.current = null;
+        }, reaction.durationMs);
+
+        if (
+          settings.voiceReplyEnabled &&
+          !voiceOutput.isPlaying &&
+          !voiceOutput.isSynthesizing
+        ) {
+          void voiceOutput.speakMessage(
+            reaction.id,
+            reaction.speechText ?? reaction.text,
+            reaction.expression
+          );
+        }
+      }
+
+      if (region !== 'ui') {
+        recordActivity(
+          'touch',
+          describeTouchActivity(region),
+          reaction.visualOnly
+            ? 'Reação silenciosa'
+            : reaction.text?.slice(0, 120),
+          60_000
+        );
+      }
+
+      return reaction;
+    },
+    [
+      autoExpression,
+      interactionState,
+      options?.appearance?.outfitId,
+      options?.appearance?.skinId,
+      recordActivity,
+      resetSleepTimer,
+      settings.personality,
+      settings.voiceReplyEnabled,
+      streamingMessageId,
+      updateExpressionResolution,
+      voiceOutput,
+    ]
+  );
 
   const scheduleReturnToIdle = useCallback(() => {
     if (idleTimerRef.current !== null) {
@@ -253,14 +545,27 @@ export function useChatManager(
       if (isListening) {
         resetSleepTimer();
       }
-      setInteractionState((current) => {
-        if (current === 'thinking' || current === 'speaking') {
-          return current;
+      const current = interactionStateRef.current;
+      if (current === 'thinking' || current === 'speaking') {
+        return;
+      }
+      if (isListening && current !== 'listening') {
+        const res = expressionControllerRef.current.handleListeningStarted();
+        if (res) {
+          updateExpressionResolution(res);
         }
-        return isListening ? 'listening' : 'idle';
-      });
+        setInteractionState('listening');
+        return;
+      }
+      if (!isListening && current === 'listening') {
+        const res = expressionControllerRef.current.handleListeningStopped();
+        if (res) {
+          updateExpressionResolution(res);
+        }
+        setInteractionState('idle');
+      }
     },
-    [resetSleepTimer]
+    [resetSleepTimer, updateExpressionResolution]
   );
 
   const cancelGeneration = useCallback(() => {
@@ -304,6 +609,7 @@ export function useChatManager(
       setErrorMessage(null);
       setVoiceOutputError(null);
       setActiveProviderNotice(null);
+      dismissSpontaneousReaction();
 
       // Extrai lembrança explícita caso a memória persistente esteja autorizada
       let currentFacts = memoryFacts;
@@ -312,6 +618,11 @@ export function useChatManager(
         if (candidateFact) {
           currentFacts = sessionMemoryEngine.addFact(candidateFact, 'auto');
           setMemoryFacts(currentFacts);
+          recordActivity(
+            'memory',
+            'Lembrança anotada automaticamente',
+            candidateFact
+          );
         }
       }
 
@@ -328,6 +639,16 @@ export function useChatManager(
         settings.mode,
         20
       );
+
+      const conversationRecallContext = buildConversationRecallContext({
+        activeMessages: messages,
+        savedSessions,
+        activityEvents,
+        memoryFacts: currentFacts,
+        mode: settings.mode,
+        userText: trimmed,
+        includeCrossSessionHistory: settings.memoryEnabled,
+      });
 
       const assistantMessageId = `mina-${Date.now()}-${Math.random()
         .toString(36)
@@ -349,6 +670,10 @@ export function useChatManager(
 
       try {
         appliedLookThisTurnRef.current = false;
+        appliedAlertThisTurnRef.current = false;
+        appliedSettingsThisTurnRef.current = false;
+        notifiedCodeThisTurnRef.current = false;
+        let accumulatedStreamText = '';
         let screenContext: ScreenPerceptionContext | undefined;
         let visualSnapshot: VisualSnapshot | undefined;
 
@@ -375,9 +700,20 @@ export function useChatManager(
           }
         }
 
+        const capabilitiesContext = shouldAttachCapabilitiesContext(trimmed)
+          ? buildCapabilitiesAndSettingsContext({
+              settings,
+              appearance: options?.appearance ?? DEFAULT_APPEARANCE,
+              includeUpdates: true,
+            })
+          : undefined;
+
         const provider = getClientProvider(settings.activeProvider);
         let placeholderAdded = false;
         let streamedSentiment: ExpressionId | undefined;
+        let streamedGroundingSources: GroundingSource[] | undefined;
+        let streamedSearchQueries: string[] | undefined;
+        let resolvedSettingsCmdThisTurn: SettingsCommand | undefined;
         let notifiedFailover = false;
 
         const result = await provider.sendMessage(
@@ -389,12 +725,19 @@ export function useChatManager(
             autoFallback: settings.autoFallbackEnabled,
             modelId: settings.modelId,
             stream: settings.streamingEnabled,
+            webSearchEnabled: settings.webSearchEnabled,
+            localDateTime: formatLocalDateTimeForGrounding(),
             personality: settings.personality,
             memoryFacts: settings.memoryEnabled
               ? currentFacts.map((f) => f.text)
               : [],
+            conversationRecallContext,
+            capabilitiesContext,
             screenContext,
             visualSnapshot,
+            usageSummary: shouldAttachUsageContext(trimmed)
+              ? formatUsageSummaryForMina()
+              : undefined,
           },
           {
             signal: controller.signal,
@@ -428,7 +771,43 @@ export function useChatManager(
                 options?.onApplyAppearancePatch?.(patch);
               }
             },
+            onAlert: (alertCmd) => {
+              if (!appliedAlertThisTurnRef.current) {
+                appliedAlertThisTurnRef.current = true;
+                applyAlertCommandFromMina(alertCmd);
+              }
+            },
+            onSettings: (settingsCmd) => {
+              if (!appliedSettingsThisTurnRef.current) {
+                appliedSettingsThisTurnRef.current = true;
+                resolvedSettingsCmdThisTurn = settingsCmd;
+                options?.onApplySettingsCommand?.(settingsCmd);
+              }
+            },
+            onGrounding: (info) => {
+              streamedGroundingSources = info.groundingSources;
+              streamedSearchQueries = info.searchQueries;
+              setMessages((prev) =>
+                prev.map((msg) =>
+                  msg.id === assistantMessageId
+                    ? {
+                        ...msg,
+                        groundingSources: info.groundingSources,
+                        searchQueries: info.searchQueries,
+                      }
+                    : msg
+                )
+              );
+            },
             onDelta: (chunkText) => {
+              accumulatedStreamText += chunkText;
+              if (
+                !notifiedCodeThisTurnRef.current &&
+                messageHasCodeBlocks(accumulatedStreamText, true)
+              ) {
+                notifiedCodeThisTurnRef.current = true;
+                options?.onCodeGenerated?.(assistantMessageId);
+              }
               if (!placeholderAdded) {
                 placeholderAdded = true;
                 eventBus.emitSystemEvent('AI_RESPONSE_STARTED', {
@@ -447,6 +826,12 @@ export function useChatManager(
                   timestamp: Date.now(),
                   mode: settings.mode,
                   expressionHint: streamedSentiment,
+                  ...(streamedGroundingSources?.length
+                    ? { groundingSources: streamedGroundingSources }
+                    : {}),
+                  ...(streamedSearchQueries?.length
+                    ? { searchQueries: streamedSearchQueries }
+                    : {}),
                 };
                 setMessages((prev) => [...prev, firstReply]);
               } else {
@@ -475,7 +860,59 @@ export function useChatManager(
           options?.onApplyAppearancePatch?.(result.appearancePatch);
         }
 
+        const effectiveAlert =
+          result.alertCommand ??
+          (!appliedAlertThisTurnRef.current
+            ? detectClientSideAlertFallback(trimmed)
+            : undefined);
+        if (effectiveAlert && !appliedAlertThisTurnRef.current) {
+          appliedAlertThisTurnRef.current = true;
+          applyAlertCommandFromMina(effectiveAlert);
+        }
+
+        const effectiveSettings =
+          result.settingsCommand ??
+          (!appliedSettingsThisTurnRef.current
+            ? detectClientSideSettingsFallback(trimmed)
+            : undefined);
+        if (effectiveSettings && !appliedSettingsThisTurnRef.current) {
+          appliedSettingsThisTurnRef.current = true;
+          resolvedSettingsCmdThisTurn = effectiveSettings;
+          options?.onApplySettingsCommand?.(effectiveSettings);
+        }
+
         const finalReplyText = result.text.trim();
+        const usedProviderId = result.provider ?? settings.activeProvider;
+        const usedProviderLabel =
+          result.providerLabel ??
+          getClientProvider(usedProviderId).label;
+        const fallbackPromptTokens = Math.max(
+          1,
+          Math.ceil(
+            (trimmed.length +
+              historySnapshot.reduce((acc, t) => acc + t.content.length, 0) +
+              300) /
+              4
+          )
+        );
+        const fallbackCompletionTokens = Math.max(
+          1,
+          Math.ceil(finalReplyText.length / 4)
+        );
+        recordUsageEvent({
+          category: 'chat',
+          provider: usedProviderId,
+          providerLabel: usedProviderLabel,
+          model: result.model ?? settings.modelId,
+          apiRequests: 1,
+          usage: result.usage ?? {
+            promptTokens: fallbackPromptTokens,
+            completionTokens: fallbackCompletionTokens,
+            totalTokens: fallbackPromptTokens + fallbackCompletionTokens,
+            estimated: true,
+          },
+          detail: trimmed.slice(0, 60),
+        });
         const llmOrStreamed = result.expression ?? streamedSentiment;
         const resolution =
           expressionControllerRef.current.handleResponseReceived(
@@ -494,6 +931,14 @@ export function useChatManager(
         });
 
         let finalizedMsg: ChatMessage | undefined;
+        const resolvedGroundingSources =
+          result.groundingSources?.length
+            ? result.groundingSources
+            : streamedGroundingSources;
+        const resolvedSearchQueries =
+          result.searchQueries?.length
+            ? result.searchQueries
+            : streamedSearchQueries;
 
         if (!placeholderAdded) {
           finalizedMsg = {
@@ -503,6 +948,12 @@ export function useChatManager(
             timestamp: Date.now(),
             mode: settings.mode,
             expressionHint: resolvedExpression,
+            ...(resolvedGroundingSources?.length
+              ? { groundingSources: resolvedGroundingSources }
+              : {}),
+            ...(resolvedSearchQueries?.length
+              ? { searchQueries: resolvedSearchQueries }
+              : {}),
           };
           setMessages((prev) => [...prev, finalizedMsg!]);
         } else {
@@ -513,6 +964,12 @@ export function useChatManager(
                 ...msg,
                 content: finalReplyText || msg.content,
                 expressionHint: resolvedExpression,
+                ...(resolvedGroundingSources?.length
+                  ? { groundingSources: resolvedGroundingSources }
+                  : {}),
+                ...(resolvedSearchQueries?.length
+                  ? { searchQueries: resolvedSearchQueries }
+                  : {}),
               };
               return finalizedMsg;
             })
@@ -528,15 +985,61 @@ export function useChatManager(
           expression: resolvedExpression,
         });
 
+        const { spokenText, hadCode } = stripCodeForSpeech(finalReplyText);
+        if (hadCode) {
+          if (!notifiedCodeThisTurnRef.current) {
+            notifiedCodeThisTurnRef.current = true;
+            options?.onCodeGenerated?.(assistantMessageId);
+          }
+          const snap = finalizedMsg
+            ? extractCodeSnapshotsFromMessages([finalizedMsg], null)[0]
+            : undefined;
+          const fileNames = snap
+            ? snap.files.map((f) => f.filename).join(', ')
+            : undefined;
+          recordActivity(
+            'code',
+            'Escreveu código no monitor da Mina',
+            fileNames,
+            20_000
+          );
+        }
+
         setStreamingMessageId(null);
         setInteractionState('speaking');
         setActiveAnimation('talking');
 
-        if (settings.voiceReplyEnabled) {
+        const effectiveVoiceReply =
+          typeof resolvedSettingsCmdThisTurn?.voiceReplyEnabled === 'boolean'
+            ? resolvedSettingsCmdThisTurn.voiceReplyEnabled
+            : settings.voiceReplyEnabled;
+        const overrideVoiceId =
+          resolvedSettingsCmdThisTurn?.voiceName ??
+          (resolvedSettingsCmdThisTurn?.voiceMode === 'local' &&
+          !settings.voiceName.startsWith('local:')
+            ? ('local:F1' as VoiceName)
+            : resolvedSettingsCmdThisTurn?.voiceMode === 'cloud' &&
+                settings.voiceName.startsWith('local:')
+              ? ('Leda' as VoiceName)
+              : undefined);
+        const overrideVoiceProvider: VoiceProviderId | undefined =
+          resolvedSettingsCmdThisTurn?.voiceMode === 'local'
+            ? 'local'
+            : resolvedSettingsCmdThisTurn?.voiceMode === 'cloud'
+              ? settings.activeProvider
+              : undefined;
+
+        const textForSpeech = hadCode
+          ? spokenText || 'Prontinho, coloquei o código aqui no meu monitor para você ver.'
+          : spokenText || finalReplyText;
+
+        if (effectiveVoiceReply && textForSpeech.trim()) {
           void voiceOutput.speakMessage(
             assistantMessageId,
-            finalReplyText,
-            resolvedExpression
+            textForSpeech,
+            resolvedExpression,
+            overrideVoiceId,
+            overrideVoiceProvider
           );
         } else {
           scheduleReturnToIdle();
@@ -561,24 +1064,39 @@ export function useChatManager(
       }
     },
     [
+      activityEvents,
       interactionState,
       memoryFacts,
       messages,
       options,
       appearanceSignature,
       autoExpression,
+      recordActivity,
       resetSleepTimer,
+      savedSessions,
       scheduleReturnToIdle,
       settings.activeProvider,
       settings.autoFallbackEnabled,
+      settings.autoSendVoice,
+      settings.avoidBrowserNarrator,
+      settings.characterQuality,
+      settings.dailyAutoLook,
+      settings.localVoiceFallbackEnabled,
       settings.memoryEnabled,
       settings.mode,
       settings.modelId,
       settings.persistenceEnabled,
       settings.personality,
+      settings.reducedMotion,
       settings.selfVisionEnabled,
       settings.streamingEnabled,
+      settings.sttMode,
+      settings.voiceName,
+      settings.voiceProvider,
       settings.voiceReplyEnabled,
+      settings.voiceVolume,
+      settings.wakeWordEnabled,
+      settings.webSearchEnabled,
       updateExpressionResolution,
       voiceOutput,
     ]
@@ -599,9 +1117,13 @@ export function useChatManager(
         );
         updateExpressionResolution(res);
       }
+      const { spokenText, hadCode } = stripCodeForSpeech(message.content);
+      const replayText = hadCode
+        ? spokenText || 'Esse código está lá no meu monitor para você visualizar e testar.'
+        : message.content;
       await voiceOutput.speakMessage(
         message.id,
-        message.content,
+        replayText,
         message.expressionHint ?? autoExpression
       );
     },
@@ -628,10 +1150,30 @@ export function useChatManager(
       const samplePhrase =
         getVoiceMeta(voice)?.samplePhrase ??
         'Oii! Eu sou a Mina. O que achou dessa minha voz para conversar com você?';
+      const previewExpressionMap: Partial<Record<VoiceName, ExpressionId>> = {
+        Leda: 'smiling',
+        Aoede: 'curious',
+        Laomedeia: 'excited',
+        Kore: 'thoughtful',
+        Zephyr: 'happy',
+        Autonoe: 'happy',
+        Despina: 'shy',
+        Vindemiatrix: 'thoughtful',
+        Achernar: 'affectionate',
+        Sulafat: 'affectionate',
+        Puck: 'curious',
+        'local:F1': 'smiling',
+        'local:F2': 'shy',
+        'local:F3': 'curious',
+        'local:F4': 'excited',
+        'local:F5': 'affectionate',
+      };
+      const previewExpr: ExpressionId =
+        previewExpressionMap[voice] ?? 'smiling';
       await voiceOutput.speakMessage(
         previewId,
         samplePhrase,
-        'smiling',
+        previewExpr,
         voice,
         overrideProviderId
       );
@@ -678,8 +1220,11 @@ export function useChatManager(
       const updated = archiveConversationSession(settings.mode, messages);
       setSavedSessions(updated);
     }
+    if (messages.some((m) => m.role === 'user')) {
+      recordActivity('session', 'Iniciou uma nova conversa e arquivou a anterior');
+    }
     clearConversation();
-  }, [clearConversation, messages, settings.mode, settings.persistenceEnabled]);
+  }, [clearConversation, messages, recordActivity, settings.mode, settings.persistenceEnabled]);
 
   const resumeConversationSession = useCallback(
     (session: SavedConversationSession) => {
@@ -712,11 +1257,19 @@ export function useChatManager(
 
   const clearAllSessions = useCallback(() => {
     setSavedSessions(clearAllSavedSessions());
+    setActivityEvents(clearActivityEvents());
   }, []);
 
-  const addMemoryFact = useCallback((text: string) => {
-    setMemoryFacts(sessionMemoryEngine.addFact(text, 'manual'));
-  }, []);
+  const addMemoryFact = useCallback(
+    (text: string) => {
+      const clean = text.trim().slice(0, 140);
+      setMemoryFacts(sessionMemoryEngine.addFact(text, 'manual'));
+      if (clean) {
+        recordActivity('memory', 'Lembrança manual salva', clean);
+      }
+    },
+    [recordActivity]
+  );
 
   const removeMemoryFact = useCallback((id: string) => {
     setMemoryFacts(sessionMemoryEngine.removeFact(id));
@@ -746,6 +1299,7 @@ export function useChatManager(
     voiceOutputError,
     activeProviderNotice,
     streamingMessageId,
+    spontaneousReaction,
     speakingMessageId: voiceOutput.speakingMessageId,
     isSynthesizingVoice: voiceOutput.isSynthesizing,
     isPlayingVoice: voiceOutput.isPlaying,
@@ -763,10 +1317,13 @@ export function useChatManager(
     removeMemoryFact,
     clearAllMemoryFacts,
     dismissError,
+    dismissSpontaneousReaction,
     setListeningState,
     replayVoiceMessage,
     previewVoice,
     stopVoicePlayback: voiceOutput.stopSpeaking,
     triggerTransitionAnimation,
+    triggerTouchReaction,
+    recordActivity,
   };
 }
