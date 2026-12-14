@@ -4,10 +4,13 @@ import type {
   CharacterAnimationState,
   ExpressionId,
   InteractionState,
+  OutfitId,
 } from '../../types/mina';
 import { exposeMinaGlobalAPI, sharedMinaController } from './MinaController';
+import { resolveOutfitRigPreset } from './OutfitRigPresets';
 
 interface SkeletalStageCanvasProps {
+  outfitId?: OutfitId;
   activeExpression: ExpressionId;
   activeAnimation: CharacterAnimationState;
   interactionState: InteractionState;
@@ -37,6 +40,7 @@ function resolveStageClipId(
 }
 
 export function SkeletalStageCanvas({
+  outfitId = 'delicate',
   activeExpression,
   activeAnimation,
   interactionState,
@@ -57,8 +61,12 @@ export function SkeletalStageCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    if (!sharedMinaController.assets.hasAnyCustomImage()) {
-      void sharedMinaController.loadDelicateCutoutPreset();
+    const targetOutfit = resolveOutfitRigPreset(outfitId).id;
+    if (
+      sharedMinaController.getActiveOutfitId() !== targetOutfit ||
+      !sharedMinaController.assets.hasAnyCustomImage()
+    ) {
+      void sharedMinaController.loadOutfitPreset(targetOutfit);
     }
 
     sharedMinaController.attachCanvas(canvas, {
@@ -72,6 +80,18 @@ export function SkeletalStageCanvas({
       sharedMinaController.detachCanvas();
     };
   }, [isPausedForStudio]);
+
+  useEffect(() => {
+    if (isPausedForStudio) return;
+    const targetOutfit = resolveOutfitRigPreset(outfitId).id;
+    if (
+      sharedMinaController.getActiveOutfitId() !== targetOutfit ||
+      (sharedMinaController.getActivePreset() === 'delicate-png' &&
+        !sharedMinaController.assets.hasAnyCustomImage())
+    ) {
+      void sharedMinaController.loadOutfitPreset(targetOutfit);
+    }
+  }, [outfitId, isPausedForStudio]);
 
   useEffect(() => {
     if (isPausedForStudio) return;

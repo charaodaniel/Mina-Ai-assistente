@@ -270,8 +270,9 @@ export class Animator {
         ...Object.keys(sampled.boneAngles),
       ]);
       for (const id of ids) {
-        const a = this.blendFromPose.boneAngles[id] ?? 0;
-        const b = sampled.boneAngles[id] ?? 0;
+        const rest = this.skeleton.getBone(id)?.restAngle ?? 0;
+        const a = this.blendFromPose.boneAngles[id] ?? rest;
+        const b = sampled.boneAngles[id] ?? rest;
         blendedAngles[id] = a + (b - a) * smooth;
       }
       targetPose = {
@@ -283,14 +284,23 @@ export class Animator {
       };
     }
 
-    // Camada sutil de respiração e vida contínua (tórax/peito sobe e desce naturalmente sem distorcer o corpo)
-    const breathPhase = this.lifeClock * 2.05;
+    // Camada orgânica de respiração e vida contínua que acompanha o corpo todo (espera viva e natural)
+    const breathPhase = this.lifeClock * 1.85;
     const breathCurve = (Math.sin(breathPhase - Math.PI / 2) + 1) * 0.5;
-    const idleBoost = clip.id === 'idle' ? 1.15 : 0.85;
+    const isIdle = clip.id === 'idle';
+    const idleBoost = isIdle ? 1.28 : 0.88;
+    const bodyWaveScale = isIdle ? 1.35 : 0.9;
     this.breathAmount = this.naturalLifeEnabled ? breathCurve * idleBoost : 0;
 
-    const breathChest = this.naturalLifeEnabled ? Math.sin(breathPhase) * 0.014 : 0;
-    const breathShoulder = this.naturalLifeEnabled ? (breathCurve - 0.5) * 0.028 : 0;
+    const swayHips = this.naturalLifeEnabled ? Math.sin(breathPhase * 0.5) * 0.018 * bodyWaveScale : 0;
+    const swaySpine = this.naturalLifeEnabled ? Math.sin(breathPhase * 0.5 - 0.35) * 0.02 * bodyWaveScale : 0;
+    const breathChest = this.naturalLifeEnabled ? Math.sin(breathPhase) * 0.018 : 0;
+    const followNeck = this.naturalLifeEnabled ? Math.sin(breathPhase - 0.6) * 0.015 * bodyWaveScale : 0;
+    const followHead = this.naturalLifeEnabled ? Math.sin(breathPhase - 1.15) * 0.022 * bodyWaveScale : 0;
+    const breathShoulder = this.naturalLifeEnabled ? (breathCurve - 0.5) * 0.034 : 0;
+    const lagUpperArm = this.naturalLifeEnabled ? Math.sin(breathPhase - 0.35) * 0.024 * bodyWaveScale : 0;
+    const lagForearm = this.naturalLifeEnabled ? Math.sin(breathPhase - 0.95) * 0.036 * bodyWaveScale : 0;
+    const lagHand = this.naturalLifeEnabled ? Math.sin(breathPhase - 1.45) * 0.048 * bodyWaveScale : 0;
 
     for (const bone of this.skeleton.getAllBones()) {
       if (bone.id in this.manualBoneOverrides) {
@@ -299,15 +309,27 @@ export class Animator {
       }
 
       let angle = targetPose.boneAngles[bone.id] ?? bone.restAngle;
+      if (bone.id === 'hips') angle += swayHips;
+      if (bone.id === 'spine') angle += swaySpine;
       if (bone.id === 'chest') angle += breathChest;
+      if (bone.id === 'neck') angle += followNeck;
+      if (bone.id === 'head') angle += followHead;
       if (bone.id === 'shoulderL') angle += breathShoulder;
       if (bone.id === 'shoulderR') angle -= breathShoulder;
+      if (bone.id === 'upperArmL') angle += lagUpperArm;
+      if (bone.id === 'upperArmR') angle -= lagUpperArm;
+      if (bone.id === 'forearmL') angle -= lagForearm;
+      if (bone.id === 'forearmR') angle += lagForearm;
+      if (bone.id === 'handL') angle += lagHand;
+      if (bone.id === 'handR') angle -= lagHand;
 
       this.skeleton.setBoneAngle(bone.id, angle, true);
     }
 
-    this.rootOffsetX = targetPose.rootOffsetX;
-    this.rootOffsetY = targetPose.rootOffsetY + (this.naturalLifeEnabled ? Math.sin(breathPhase) * 0.9 : 0);
+    this.rootOffsetX =
+      targetPose.rootOffsetX +
+      (this.naturalLifeEnabled ? Math.sin(breathPhase * 0.5) * 1.4 * bodyWaveScale : 0);
+    this.rootOffsetY = targetPose.rootOffsetY;
 
     // Piscadas naturais orgânicas
     if (this.naturalLifeEnabled) {
@@ -330,41 +352,45 @@ export class Animator {
         this.headState.blink = 0;
       }
 
-      // Micro movimento ocular suave
-      this.headState.eyeLookX = Math.sin(this.lifeClock * 0.65) * 0.16;
-      this.headState.eyeLookY = Math.cos(this.lifeClock * 0.45) * 0.08;
+      // Micro movimento ocular curioso enquanto espera
+      this.headState.eyeLookX =
+        Math.sin(this.lifeClock * 0.65) * 0.24 + Math.sin(this.lifeClock * 1.45) * 0.08;
+      this.headState.eyeLookY =
+        Math.cos(this.lifeClock * 0.45) * 0.12 + Math.sin(this.lifeClock * 0.9) * 0.05;
     } else {
       this.headState.blink = 0;
       this.headState.eyeLookX = 0;
       this.headState.eyeLookY = 0;
     }
 
-    // Cadência labial automática durante demonstração de fala quando não controlada pelo áudio
+    // Cadência labial suave e delicada durante demonstração de fala quando não controlada pelo áudio
     if (this.manualMouthOpen > 0.03) {
-      this.headState.mouthOpen = this.manualMouthOpen;
+      this.headState.mouthOpen = Math.min(0.68, this.manualMouthOpen * 0.85);
     } else if (clip.id === 'talking' && this.isPlaying) {
       const wave =
-        Math.sin(this.lifeClock * 10.5) * 0.32 +
-        Math.sin(this.lifeClock * 17.2) * 0.22 +
-        0.26;
-      this.headState.mouthOpen = Math.max(0, Math.min(1, wave));
+        Math.sin(this.lifeClock * 9.2) * 0.16 +
+        Math.sin(this.lifeClock * 15.6) * 0.12 +
+        0.24;
+      this.headState.mouthOpen = Math.max(0, Math.min(0.56, wave));
     } else {
       this.headState.mouthOpen = 0;
     }
 
-    const microYaw = this.naturalLifeEnabled ? Math.sin(this.lifeClock * 0.72) * 0.045 : 0;
-    const microPitch = this.naturalLifeEnabled ? Math.cos(this.lifeClock * 0.55) * 0.025 : 0;
+    const microYaw = this.naturalLifeEnabled ? Math.sin(this.lifeClock * 0.58) * 0.065 : 0;
+    const microPitch = this.naturalLifeEnabled ? Math.cos(this.lifeClock * 0.44) * 0.035 : 0;
 
     this.headState.yaw =
       this.manualHeadYaw !== null ? this.manualHeadYaw : targetPose.headYaw + microYaw;
     this.headState.pitch =
       this.manualHeadPitch !== null ? this.manualHeadPitch : targetPose.headPitch + microPitch;
 
-    // Simulação física de cabelo e mechas (sem esticar, só rotação angular com atraso e gravidade)
+    // Simulação física de cabelo e mechas acompanhando todo movimento do corpo + brisa suave
     const headX = worldHeadTransform?.startX ?? 0;
     const headY = worldHeadTransform?.startY ?? 0;
     const headRot = worldHeadTransform?.accumulatedRotation ?? 0;
-    const breeze = this.naturalLifeEnabled ? Math.sin(this.lifeClock * 1.45) * 0.028 : 0;
+    const breeze = this.naturalLifeEnabled
+      ? Math.sin(this.lifeClock * 1.35) * 0.048 + Math.sin(this.lifeClock * 2.15) * 0.022
+      : 0;
 
     this.hairPhysics.step(dt, headX, headY, headRot, breeze);
   }

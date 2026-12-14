@@ -1557,6 +1557,7 @@ export default function App() {
         onClose={() => setIsAnimStudioOpen(false)}
         useSkeletal25DStage={useSkeletal25DStage}
         onToggleSkeletal25DStage={handleToggleSkeletal25DStage}
+        currentOutfitId={appearance.outfitId}
       />
     </div>
   );

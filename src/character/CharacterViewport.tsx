@@ -460,6 +460,7 @@ export function CharacterViewport({
                 }`}
               >
                 <SkeletalStageCanvas
+                  outfitId={appearance.outfitId}
                   activeExpression={activeExpression}
                   activeAnimation={activeAnimation}
                   interactionState={interactionState}
@@ -486,7 +487,7 @@ export function CharacterViewport({
                 }}
               >
                 <div
-                  className="relative flex h-full w-full items-end justify-center origin-bottom transition-all duration-700 ease-out"
+                  className="relative flex h-full w-full items-end justify-center origin-bottom transition-all duration-[1200ms] ease-in-out"
                   style={{
                     transform: `translate3d(${combinedTranslateX}px, ${combinedTranslateY}px, 0) scale(${combinedScale}) rotate(${combinedRotate}deg)`,
                     filter: `brightness(${combinedBrightness})`,

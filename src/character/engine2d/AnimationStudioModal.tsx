@@ -17,9 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import { EXPRESSIONS_CATALOG } from '../../core/expressionsManager';
-import type { ExpressionId } from '../../types/mina';
+import type { ExpressionId, OutfitId } from '../../types/mina';
 import { BODY_PART_CATALOG, type BodyPartSlot } from './AssetManager';
 import { exposeMinaGlobalAPI, sharedMinaController } from './MinaController';
+import { MINA_OUTFIT_RIG_PRESETS, resolveOutfitRigPreset } from './OutfitRigPresets';
 import type { BoneDefinition } from './Skeleton';
 import type { AnimationClip } from './Timeline';
 
@@ -29,6 +30,7 @@ interface AnimationStudioModalProps {
   onSelectAnimation?: (animName: string) => void;
   useSkeletal25DStage?: boolean;
   onToggleSkeletal25DStage?: (enabled: boolean) => void;
+  currentOutfitId?: OutfitId;
 }
 
 type InspectorTab = 'bones' | 'layers' | 'api';
@@ -51,6 +53,7 @@ export function AnimationStudioModal({
   onSelectAnimation,
   useSkeletal25DStage = false,
   onToggleSkeletal25DStage,
+  currentOutfitId,
 }: AnimationStudioModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
@@ -80,6 +83,9 @@ export function AnimationStudioModal({
   const [modelPreset, setModelPreset] = useState<'delicate-png' | 'vector-25d'>(() =>
     sharedMinaController.getActivePreset()
   );
+  const [activeOutfitId, setActiveOutfitId] = useState<Exclude<OutfitId, 'led-matrix'>>(() =>
+    sharedMinaController.getActiveOutfitId()
+  );
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [, setRenderTick] = useState(0);
 
@@ -87,6 +93,7 @@ export function AnimationStudioModal({
     setBones([...sharedMinaController.skeleton.getAllBones()]);
     setClips([...sharedMinaController.animator.getClips()]);
     setModelPreset(sharedMinaController.getActivePreset());
+    setActiveOutfitId(sharedMinaController.getActiveOutfitId());
     setRenderTick((v) => v + 1);
   };
 
@@ -105,8 +112,16 @@ export function AnimationStudioModal({
     });
     sharedMinaController.playAnimation(activeClipId, 0.15);
     sharedMinaController.setExpression(expression);
-    if (!sharedMinaController.assets.hasAnyCustomImage() && modelPreset === 'delicate-png') {
-      void sharedMinaController.loadDelicateCutoutPreset().then(() => {
+
+    const targetOutfit = currentOutfitId
+      ? resolveOutfitRigPreset(currentOutfitId).id
+      : sharedMinaController.getActiveOutfitId();
+    if (
+      modelPreset === 'delicate-png' &&
+      (sharedMinaController.getActiveOutfitId() !== targetOutfit ||
+        !sharedMinaController.assets.hasAnyCustomImage())
+    ) {
+      void sharedMinaController.loadOutfitPreset(targetOutfit).then(() => {
         syncFromEngine();
       });
     }
@@ -463,6 +478,61 @@ export function AnimationStudioModal({
             </button>
           </div>
         </header>
+
+        {/* Barra de seleção rápida de modelos (todas as roupas PNG cortadas + Vetorial) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#C4A7FF]/12 bg-[#120B25] px-3 py-2 sm:px-6">
+          <span className="text-[11px] font-semibold text-[#C4A7FF]/75 mr-1 shrink-0">
+            Modelo:
+          </span>
+          {(
+            [
+              'delicate',
+              'trabalho',
+              'dia-a-dia',
+              'noite',
+              'dormir',
+              'delicate-full',
+              'futuristic',
+            ] as Exclude<OutfitId, 'led-matrix'>[]
+          ).map((presetId) => {
+            const preset = MINA_OUTFIT_RIG_PRESETS[presetId];
+            const active = modelPreset === 'delicate-png' && activeOutfitId === presetId;
+            return (
+              <button
+                key={presetId}
+                type="button"
+                onClick={() => {
+                  void sharedMinaController.loadOutfitPreset(presetId).then(() => {
+                    syncFromEngine();
+                    flashStatus(`Modelo "${preset.label}" (23 PNGs) carregado!`);
+                  });
+                }}
+                className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'border-[#F5A8D5]/65 bg-[#F5A8D5]/22 text-white'
+                    : 'border-[#C4A7FF]/18 bg-[#1A1233] text-[#C4A7FF]/80 hover:text-white'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              sharedMinaController.loadVectorDefaultPreset();
+              syncFromEngine();
+              flashStatus('Modelo vetorial 2.5D ativado.');
+            }}
+            className={`whitespace-nowrap rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              modelPreset === 'vector-25d'
+                ? 'border-[#38BDF8]/60 bg-[#0EA5E9]/22 text-white'
+                : 'border-[#C4A7FF]/18 bg-[#1A1233] text-[#C4A7FF]/80 hover:text-white'
+            }`}
+          >
+            Vetorial 2.5D
+          </button>
+        </div>
 
         {/* Área Principal: Palco Central + Inspetor Lateral */}
         <div className="flex flex-1 min-h-0 flex-col overflow-y-auto lg:overflow-hidden lg:flex-row">

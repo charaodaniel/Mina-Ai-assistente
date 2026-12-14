@@ -76,35 +76,35 @@ export class HairStrandPhysics {
         angularVelocity: 0,
         restAngle: 0,
         length: 132,
-        stiffness: 26,
-        damping: 5.8,
-        gravityFactor: 0.75,
-        inertiaFactor: 0.032,
-        maxAngle: 0.42,
+        stiffness: 18,
+        damping: 4.2,
+        gravityFactor: 0.85,
+        inertiaFactor: 0.062,
+        maxAngle: 0.36,
       },
       {
         id: 'strandL',
-        angle: 0.04,
+        angle: 0.03,
         angularVelocity: 0,
-        restAngle: 0.04,
+        restAngle: 0.03,
         length: 92,
-        stiffness: 34,
-        damping: 6.2,
-        gravityFactor: 0.85,
-        inertiaFactor: 0.042,
-        maxAngle: 0.58,
+        stiffness: 22,
+        damping: 4.5,
+        gravityFactor: 0.92,
+        inertiaFactor: 0.082,
+        maxAngle: 0.48,
       },
       {
         id: 'strandR',
-        angle: -0.04,
+        angle: -0.03,
         angularVelocity: 0,
-        restAngle: -0.04,
+        restAngle: -0.03,
         length: 92,
-        stiffness: 34,
-        damping: 6.2,
-        gravityFactor: 0.85,
-        inertiaFactor: 0.042,
-        maxAngle: 0.58,
+        stiffness: 22,
+        damping: 4.5,
+        gravityFactor: 0.92,
+        inertiaFactor: 0.082,
+        maxAngle: 0.48,
       },
       {
         id: 'bangs',
@@ -112,11 +112,11 @@ export class HairStrandPhysics {
         angularVelocity: 0,
         restAngle: 0,
         length: 34,
-        stiffness: 52,
-        damping: 7.5,
-        gravityFactor: 0.4,
-        inertiaFactor: 0.02,
-        maxAngle: 0.25,
+        stiffness: 34,
+        damping: 5.8,
+        gravityFactor: 0.48,
+        inertiaFactor: 0.038,
+        maxAngle: 0.22,
       },
     ];
 
@@ -155,15 +155,25 @@ export class HairStrandPhysics {
     const clampedVAngle = Math.max(-8, Math.min(8, vAngle));
 
     for (const strand of this.strands.values()) {
+      // Variação orgânica sutil por mecha para não balançarem todas juntas de forma mecânica
+      const breezeScale =
+        strand.id === 'strandL'
+          ? 1.12
+          : strand.id === 'strandR'
+            ? 0.92
+            : strand.id === 'bangs'
+              ? 0.55
+              : 1.0;
+
       // A gravidade puxa a mecha para vertical para baixo mesmo quando a cabeça inclina
       const gravityTarget = -headWorldAngle * strand.gravityFactor;
-      const targetAngle = strand.restAngle + gravityTarget + ambientBreeze;
+      const targetAngle = strand.restAngle + gravityTarget + ambientBreeze * breezeScale;
 
-      // Inércia oposta ao deslocamento horizontal da cabeça + atraso angular
+      // Inércia oposta ao deslocamento horizontal da cabeça + atraso angular visível
       const inertiaTorque =
-        -clampedVx * strand.inertiaFactor * 0.14 -
-        clampedVAngle * 0.45 +
-        Math.sin(strand.angle) * clampedVy * 0.006;
+        -clampedVx * strand.inertiaFactor * 0.68 -
+        clampedVAngle * 0.85 +
+        Math.sin(strand.angle) * clampedVy * 0.012;
 
       const springForce = (targetAngle - strand.angle) * strand.stiffness;
       const dampingForce = -strand.angularVelocity * strand.damping;
@@ -316,58 +326,59 @@ export function createMinaDelicatePresetBones(): BoneDefinition[] {
   const DOWN = Math.PI / 2;
 
   return [
-    { id: 'hips', name: 'Quadril (Raiz)', parentId: null, offsetX: 0, offsetY: 0, baseDir: UP, length: 27.9, angle: 0, restAngle: 0, minAngle: -0.35, maxAngle: 0.35, zOrder: 10 },
-    { id: 'spine', name: 'Coluna', parentId: 'hips', offsetX: 0, offsetY: 0, baseDir: UP, length: 42.16, angle: 0, restAngle: 0, minAngle: -0.35, maxAngle: 0.35, zOrder: 11 },
-    { id: 'chest', name: 'Tórax', parentId: 'spine', offsetX: 0, offsetY: 0, baseDir: UP, length: 45.26, angle: 0, restAngle: 0, minAngle: -0.3, maxAngle: 0.3, zOrder: 12 },
-    { id: 'neck', name: 'Pescoço', parentId: 'chest', offsetX: 0, offsetY: 0, baseDir: UP, length: 22.32, angle: 0, restAngle: 0, minAngle: -0.4, maxAngle: 0.4, zOrder: 14 },
-    { id: 'head', name: 'Cabeça', parentId: 'neck', offsetX: 0, offsetY: 0, baseDir: UP, length: 55.18, angle: 0, restAngle: 0, minAngle: -0.55, maxAngle: 0.55, zOrder: 20 },
+    { id: 'hips', name: 'Quadril (Raiz)', parentId: null, offsetX: 0, offsetY: 0, baseDir: UP, length: 38.75, angle: 0, restAngle: 0, minAngle: -0.35, maxAngle: 0.35, zOrder: 10 },
+    { id: 'spine', name: 'Coluna', parentId: 'hips', offsetX: 0, offsetY: 0, baseDir: UP, length: 34.1, angle: 0, restAngle: 0, minAngle: -0.32, maxAngle: 0.32, zOrder: 11 },
+    { id: 'chest', name: 'Tórax', parentId: 'spine', offsetX: 0, offsetY: 0, baseDir: UP, length: 17.98, angle: 0, restAngle: 0, minAngle: -0.28, maxAngle: 0.28, zOrder: 12 },
+    { id: 'neck', name: 'Pescoço', parentId: 'chest', offsetX: 0, offsetY: 0, baseDir: UP, length: 14.88, angle: 0, restAngle: 0, minAngle: -0.38, maxAngle: 0.38, zOrder: 14 },
+    { id: 'head', name: 'Cabeça', parentId: 'neck', offsetX: 0, offsetY: 0, baseDir: UP, length: 54.56, angle: 0, restAngle: 0, minAngle: -0.52, maxAngle: 0.52, zOrder: 20 },
 
-    { id: 'shoulderL', name: 'Ombro E', parentId: 'chest', offsetX: -27.9, offsetY: 4.96, baseDir: DOWN, length: 2, angle: 0.08, restAngle: 0.08, minAngle: -1.4, maxAngle: 1.8, zOrder: 8 },
-    { id: 'upperArmL', name: 'Braço E', parentId: 'shoulderL', offsetX: 0, offsetY: -2, baseDir: DOWN, length: 46.69, angle: 0.14, restAngle: 0.14, minAngle: -2.8, maxAngle: 2.8, zOrder: 7 },
-    { id: 'forearmL', name: 'Antebraço E', parentId: 'upperArmL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 38.5, angle: 0.04, restAngle: 0.04, minAngle: -2.8, maxAngle: 2.8, zOrder: 8 },
-    { id: 'handL', name: 'Mão E', parentId: 'forearmL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 23.07, angle: -0.05, restAngle: -0.05, minAngle: -0.9, maxAngle: 0.9, zOrder: 9 },
+    { id: 'shoulderL', name: 'Ombro E', parentId: 'chest', offsetX: -24.8, offsetY: 0, baseDir: DOWN, length: 0, angle: 0, restAngle: 0, minAngle: -0.6, maxAngle: 0.8, zOrder: 13 },
+    { id: 'upperArmL', name: 'Braço E', parentId: 'shoulderL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 42.44, angle: 0.206, restAngle: 0.206, minAngle: -2.4, maxAngle: 2.6, zOrder: 14 },
+    { id: 'forearmL', name: 'Antebraço E', parentId: 'upperArmL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 43.31, angle: 0.0251, restAngle: 0.0251, minAngle: -2.6, maxAngle: 2.6, zOrder: 15 },
+    { id: 'handL', name: 'Mão E', parentId: 'forearmL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 22.74, angle: -0.039, restAngle: -0.039, minAngle: -0.95, maxAngle: 0.95, zOrder: 16 },
 
-    { id: 'shoulderR', name: 'Ombro D', parentId: 'chest', offsetX: 27.9, offsetY: 4.96, baseDir: DOWN, length: 2, angle: -0.08, restAngle: -0.08, minAngle: -1.8, maxAngle: 1.4, zOrder: 15 },
-    { id: 'upperArmR', name: 'Braço D', parentId: 'shoulderR', offsetX: 0, offsetY: -2, baseDir: DOWN, length: 46.69, angle: -0.14, restAngle: -0.14, minAngle: -2.8, maxAngle: 2.8, zOrder: 16 },
-    { id: 'forearmR', name: 'Antebraço D', parentId: 'upperArmR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 38.5, angle: -0.04, restAngle: -0.04, minAngle: -2.8, maxAngle: 2.8, zOrder: 17 },
-    { id: 'handR', name: 'Mão D', parentId: 'forearmR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 23.07, angle: 0.05, restAngle: 0.05, minAngle: -0.9, maxAngle: 0.9, zOrder: 18 },
+    { id: 'shoulderR', name: 'Ombro D', parentId: 'chest', offsetX: 24.8, offsetY: 0, baseDir: DOWN, length: 0, angle: 0, restAngle: 0, minAngle: -0.8, maxAngle: 0.6, zOrder: 13 },
+    { id: 'upperArmR', name: 'Braço D', parentId: 'shoulderR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 42.44, angle: -0.206, restAngle: -0.206, minAngle: -2.6, maxAngle: 2.4, zOrder: 14 },
+    { id: 'forearmR', name: 'Antebraço D', parentId: 'upperArmR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 43.31, angle: -0.0251, restAngle: -0.0251, minAngle: -2.6, maxAngle: 2.6, zOrder: 15 },
+    { id: 'handR', name: 'Mão D', parentId: 'forearmR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 22.74, angle: 0.039, restAngle: 0.039, minAngle: -0.95, maxAngle: 0.95, zOrder: 16 },
 
-    { id: 'thighL', name: 'Coxa E', parentId: 'hips', offsetX: -14.26, offsetY: 0.62, baseDir: DOWN, length: 67.59, angle: 0.02, restAngle: 0.02, minAngle: -1.4, maxAngle: 1.2, zOrder: 5 },
-    { id: 'shinL', name: 'Perna E', parentId: 'thighL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 66.39, angle: -0.02, restAngle: -0.02, minAngle: -0.2, maxAngle: 2.0, zOrder: 6 },
-    { id: 'footL', name: 'Pé E', parentId: 'shinL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 30.38, angle: 0, restAngle: 0, minAngle: -0.7, maxAngle: 0.7, zOrder: 7 },
+    { id: 'thighL', name: 'Coxa E', parentId: 'hips', offsetX: -14.26, offsetY: 0, baseDir: DOWN, length: 76.04, angle: -0.0489, restAngle: -0.0489, minAngle: -1.3, maxAngle: 1.1, zOrder: 5 },
+    { id: 'shinL', name: 'Perna E', parentId: 'thighL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 80.64, angle: 0.0182, restAngle: 0.0182, minAngle: -0.5, maxAngle: 1.8, zOrder: 6 },
+    { id: 'footL', name: 'Pé E', parentId: 'shinL', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 35.34, angle: 0.0308, restAngle: 0.0308, minAngle: -0.65, maxAngle: 0.65, zOrder: 7 },
 
-    { id: 'thighR', name: 'Coxa D', parentId: 'hips', offsetX: 14.26, offsetY: 0.62, baseDir: DOWN, length: 67.59, angle: -0.02, restAngle: -0.02, minAngle: -1.2, maxAngle: 1.4, zOrder: 5 },
-    { id: 'shinR', name: 'Perna D', parentId: 'thighR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 66.39, angle: 0.02, restAngle: 0.02, minAngle: -2.0, maxAngle: 0.2, zOrder: 6 },
-    { id: 'footR', name: 'Pé D', parentId: 'shinR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 30.38, angle: 0, restAngle: 0, minAngle: -0.7, maxAngle: 0.7, zOrder: 7 },
+    { id: 'thighR', name: 'Coxa D', parentId: 'hips', offsetX: 14.26, offsetY: 0, baseDir: DOWN, length: 76.11, angle: 0.0652, restAngle: 0.0652, minAngle: -1.1, maxAngle: 1.3, zOrder: 5 },
+    { id: 'shinR', name: 'Perna D', parentId: 'thighR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 80.61, angle: -0.0498, restAngle: -0.0498, minAngle: -1.8, maxAngle: 0.5, zOrder: 6 },
+    { id: 'footR', name: 'Pé D', parentId: 'shinR', offsetX: 0, offsetY: 0, baseDir: DOWN, length: 35.36, angle: -0.0505, restAngle: -0.0505, minAngle: -0.65, maxAngle: 0.65, zOrder: 7 },
   ];
 }
 
 export function createMinaDelicatePresetBindings(): RigBinding[] {
   return [
-    { slot: 'hairBack', boneId: 'head', pivotX: 0.4958, pivotY: 0.1683, offsetX: 0, offsetY: 0, baseRotation: 0, width: 148.8, height: 127.1, scale: 1, zIndex: 2, visible: true },
-    { slot: 'thighL', boneId: 'thighL', pivotX: 0.5106, pivotY: 0.0556, offsetX: 0, offsetY: 0, baseRotation: 0.02, width: 29.14, height: 78.12, scale: 1, zIndex: 5, visible: true },
-    { slot: 'thighR', boneId: 'thighR', pivotX: 0.4894, pivotY: 0.0556, offsetX: 0, offsetY: 0, baseRotation: -0.02, width: 29.14, height: 78.12, scale: 1, zIndex: 5, visible: true },
-    { slot: 'shinL', boneId: 'shinL', pivotX: 0.5, pivotY: 0.0787, offsetX: 0, offsetY: 0, baseRotation: 0.03, width: 23.56, height: 78.74, scale: 1, zIndex: 6, visible: true },
-    { slot: 'shinR', boneId: 'shinR', pivotX: 0.5, pivotY: 0.0787, offsetX: 0, offsetY: 0, baseRotation: -0.03, width: 23.56, height: 78.74, scale: 1, zIndex: 6, visible: true },
-    { slot: 'footL', boneId: 'footL', pivotX: 0.5143, pivotY: 0.1167, offsetX: 0, offsetY: 0, baseRotation: 0, width: 21.7, height: 37.2, scale: 1, zIndex: 7, visible: true },
-    { slot: 'footR', boneId: 'footR', pivotX: 0.4857, pivotY: 0.1167, offsetX: 0, offsetY: 0, baseRotation: 0, width: 21.7, height: 37.2, scale: 1, zIndex: 7, visible: true },
-    { slot: 'upperArmL', boneId: 'upperArmL', pivotX: 0.6739, pivotY: 0.129, offsetX: 0, offsetY: 0, baseRotation: -0.18, width: 28.52, height: 57.66, scale: 1, zIndex: 8, visible: true },
-    { slot: 'forearmL', boneId: 'forearmL', pivotX: 0.7174, pivotY: 0.1067, offsetX: 0, offsetY: 0, baseRotation: -0.24, width: 28.52, height: 46.5, scale: 1, zIndex: 9, visible: true },
-    { slot: 'handL', boneId: 'handL', pivotX: 0.72, pivotY: 0.1087, offsetX: 0, offsetY: 0, baseRotation: -0.1, width: 15.5, height: 28.52, scale: 1, zIndex: 10, visible: true },
-    { slot: 'hips', boneId: 'hips', pivotX: 0.5, pivotY: 0.9549, offsetX: 0, offsetY: 0, baseRotation: 0, width: 93.0, height: 75.64, scale: 1, zIndex: 11, visible: true },
-    { slot: 'torso', boneId: 'chest', pivotX: 0.5, pivotY: 0.8362, offsetX: 0, offsetY: 0, baseRotation: 0, width: 55.8, height: 71.92, scale: 1, zIndex: 12, visible: true },
-    { slot: 'chest', boneId: 'chest', pivotX: 0.5, pivotY: 0.5, offsetX: 0, offsetY: -28.83, baseRotation: 0, width: 50.84, height: 36.58, scale: 1, zIndex: 13, visible: true },
-    { slot: 'neck', boneId: 'neck', pivotX: 0.4722, pivotY: 0.9375, offsetX: 0, offsetY: 0, baseRotation: 0, width: 22.32, height: 29.76, scale: 1, zIndex: 13, visible: true },
-    { slot: 'upperArmR', boneId: 'upperArmR', pivotX: 0.3261, pivotY: 0.129, offsetX: 0, offsetY: 0, baseRotation: 0.18, width: 28.52, height: 57.66, scale: 1, zIndex: 15, visible: true },
-    { slot: 'forearmR', boneId: 'forearmR', pivotX: 0.2826, pivotY: 0.1067, offsetX: 0, offsetY: 0, baseRotation: 0.24, width: 28.52, height: 46.5, scale: 1, zIndex: 16, visible: true },
-    { slot: 'handR', boneId: 'handR', pivotX: 0.28, pivotY: 0.1087, offsetX: 0, offsetY: 0, baseRotation: 0.1, width: 15.5, height: 28.52, scale: 1, zIndex: 17, visible: true },
-    { slot: 'head', boneId: 'head', pivotX: 0.4884, pivotY: 0.92, offsetX: 0, offsetY: 0, baseRotation: 0, width: 53.32, height: 62.0, scale: 1, zIndex: 20, visible: true },
+    { slot: 'hairBack', boneId: 'head', pivotX: 0.5, pivotY: 0.2418, offsetX: 0, offsetY: 0, baseRotation: 0, width: 124, height: 139.5, scale: 1, zIndex: 2, visible: true },
+    { slot: 'thighL', boneId: 'thighL', pivotX: 0.5286, pivotY: 0.125, offsetX: 0, offsetY: 0, baseRotation: 0.0489, width: 43.4, height: 98.89, scale: 1, zIndex: 5, visible: true },
+    { slot: 'thighR', boneId: 'thighR', pivotX: 0.4714, pivotY: 0.125, offsetX: 0, offsetY: 0, baseRotation: -0.0652, width: 44.64, height: 98.89, scale: 1, zIndex: 5, visible: true },
+    { slot: 'shinL', boneId: 'shinL', pivotX: 0.5, pivotY: 0.0833, offsetX: 0, offsetY: 0, baseRotation: 0.0308, width: 35.96, height: 98.58, scale: 1, zIndex: 6, visible: true },
+    { slot: 'shinR', boneId: 'shinR', pivotX: 0.5, pivotY: 0.0833, offsetX: 0, offsetY: 0, baseRotation: -0.0154, width: 34.72, height: 98.58, scale: 1, zIndex: 6, visible: true },
+    { slot: 'footL', boneId: 'footL', pivotX: 0.5, pivotY: 0.1111, offsetX: 0, offsetY: 0, baseRotation: 0, width: 40.92, height: 48.36, scale: 1, zIndex: 7, visible: true },
+    { slot: 'footR', boneId: 'footR', pivotX: 0.5, pivotY: 0.1111, offsetX: 0, offsetY: 0, baseRotation: 0.0351, width: 42.16, height: 48.36, scale: 1, zIndex: 7, visible: true },
+    { slot: 'hips', boneId: 'hips', pivotX: 0.5, pivotY: 0.8632, offsetX: 0, offsetY: 0, baseRotation: 0, width: 75.64, height: 55.18, scale: 1, zIndex: 11, visible: true },
+    { slot: 'torso', boneId: 'chest', pivotX: 0.5, pivotY: 0.5, offsetX: 0, offsetY: 15.19, baseRotation: 0, width: 49.6, height: 73.78, scale: 1, zIndex: 12, visible: true },
+    { slot: 'chest', boneId: 'chest', pivotX: 0.5, pivotY: 0.5, offsetX: 0, offsetY: -1.86, baseRotation: 0, width: 49.6, height: 39.68, scale: 1, zIndex: 13, visible: true },
+    { slot: 'neck', boneId: 'neck', pivotX: 0.5, pivotY: 0.75, offsetX: 0, offsetY: 0, baseRotation: 0, width: 23.56, height: 21.08, scale: 1, zIndex: 13, visible: true },
+    { slot: 'upperArmL', boneId: 'upperArmL', pivotX: 0.6207, pivotY: 0.1474, offsetX: 0, offsetY: 0, baseRotation: -0.206, width: 35.96, height: 58.9, scale: 1, zIndex: 14, visible: true },
+    { slot: 'forearmL', boneId: 'forearmL', pivotX: 0.6333, pivotY: 0.1474, offsetX: 0, offsetY: 0, baseRotation: -0.2311, width: 37.2, height: 58.9, scale: 1, zIndex: 15, visible: true },
+    { slot: 'handL', boneId: 'handL', pivotX: 0.5814, pivotY: 0.1967, offsetX: 0, offsetY: 0, baseRotation: -0.192, width: 26.66, height: 37.82, scale: 1, zIndex: 16, visible: true },
+    { slot: 'upperArmR', boneId: 'upperArmR', pivotX: 0.3793, pivotY: 0.1474, offsetX: 0, offsetY: 0, baseRotation: 0.206, width: 35.96, height: 58.9, scale: 1, zIndex: 14, visible: true },
+    { slot: 'forearmR', boneId: 'forearmR', pivotX: 0.3667, pivotY: 0.1474, offsetX: 0, offsetY: 0, baseRotation: 0.2311, width: 37.2, height: 58.9, scale: 1, zIndex: 15, visible: true },
+    { slot: 'handR', boneId: 'handR', pivotX: 0.4186, pivotY: 0.1967, offsetX: 0, offsetY: 0, baseRotation: 0.192, width: 26.66, height: 37.82, scale: 1, zIndex: 16, visible: true },
+    { slot: 'head', boneId: 'head', pivotX: 0.5, pivotY: 0.9485, offsetX: 0, offsetY: 0, baseRotation: 0, width: 52.08, height: 57.66, scale: 1, zIndex: 20, visible: true },
     { slot: 'face', boneId: 'head', pivotX: 0.5, pivotY: 0.55, offsetX: 0, offsetY: -30, baseRotation: 0, width: 42, height: 36, scale: 1, zIndex: 21, visible: false },
-    { slot: 'eyes', boneId: 'head', pivotX: 0.5, pivotY: 0.5, offsetX: 0.31, offsetY: -18.29, baseRotation: 0, width: 34.1, height: 10.54, scale: 1, zIndex: 21, visible: true },
-    { slot: 'mouth', boneId: 'head', pivotX: 0.5, pivotY: 0.5, offsetX: 0.31, offsetY: -5.89, baseRotation: 0, width: 10.54, height: 5.58, scale: 1, zIndex: 21, visible: true },
-    { slot: 'hairStrandL', boneId: 'head', pivotX: 0.5, pivotY: 0.082, offsetX: -22.6, offsetY: -21.0, baseRotation: 0, width: 16.74, height: 37.82, scale: 1, zIndex: 22, visible: true },
-    { slot: 'hairStrandR', boneId: 'head', pivotX: 0.5, pivotY: 0.082, offsetX: 22.6, offsetY: -21.0, baseRotation: 0, width: 16.74, height: 37.82, scale: 1, zIndex: 22, visible: true },
-    { slot: 'hairFront', boneId: 'head', pivotX: 0.4884, pivotY: 0.0, offsetX: 0, offsetY: -57.04, baseRotation: 0, width: 53.32, height: 41.54, scale: 1, zIndex: 23, visible: true },
+    { slot: 'eyes', boneId: 'head', pivotX: 0.5, pivotY: 0.5, offsetX: 0, offsetY: -18.6, baseRotation: 0, width: 33.48, height: 8.68, scale: 1, zIndex: 21, visible: true },
+    { slot: 'mouth', boneId: 'head', pivotX: 0.5, pivotY: 0.5, offsetX: 0, offsetY: -4.8, baseRotation: 0, width: 9.92, height: 4.65, scale: 1, zIndex: 21, visible: true },
+    { slot: 'hairStrandL', boneId: 'head', pivotX: 0.5, pivotY: 0.0659, offsetX: -24.18, offsetY: -8.53, baseRotation: 0, width: 21.08, height: 77.5, scale: 1, zIndex: 22, visible: true },
+    { slot: 'hairStrandR', boneId: 'head', pivotX: 0.5, pivotY: 0.0659, offsetX: 24.18, offsetY: -8.53, baseRotation: 0, width: 21.08, height: 77.5, scale: 1, zIndex: 22, visible: true },
+    { slot: 'hairFront', boneId: 'head', pivotX: 0.5, pivotY: 0.0, offsetX: 0, offsetY: -54.56, baseRotation: 0, width: 52.08, height: 41.54, scale: 1, zIndex: 23, visible: true },
   ];
 }
+
 

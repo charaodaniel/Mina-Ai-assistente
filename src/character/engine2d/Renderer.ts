@@ -115,21 +115,29 @@ export class Renderer {
     const floorY = this.transparentStage ? height * 0.955 : height * 0.87;
     const centerX = width * 0.5 + snapshot.rootOffsetX * scale;
 
-    // 1. Calcula transforms iniciais para ancorar os pés ao chão sem flutuação
+    // 1. Calcula transforms iniciais para ancorar os pés ao chão sem flutuação nem efeito dependurado
     const baseRootY = floorY - 142 * scale;
     const probeTransforms = animator.skeleton.computeWorldTransforms(centerX, baseRootY, scale);
 
-    let lowestFootY = baseRootY + 140 * scale;
+    const bindingL = animator.rigging.getBinding('footL');
+    const bindingR = animator.rigging.getBinding('footR');
     const footLeft = probeTransforms['footL'];
     const footRight = probeTransforms['footR'];
-    if (footLeft && footRight) {
-      lowestFootY = Math.max(footLeft.endY, footRight.endY);
-    }
 
-    // Corrige altura vertical para que o pé de apoio toque sempre o chão,
-    // preservando apenas o deslocamento proposital (como postura sentada)
-    const groundDelta = floorY - lowestFootY;
-    const groundedRootY = baseRootY + groundDelta + snapshot.rootOffsetY * scale * 0.35;
+    const soleL = footLeft
+      ? footLeft.startY + (bindingL ? bindingL.height * (1.0 - bindingL.pivotY) : footLeft.length) * scale
+      : baseRootY + 140 * scale;
+    const soleR = footRight
+      ? footRight.startY + (bindingR ? bindingR.height * (1.0 - bindingR.pivotY) : footRight.length) * scale
+      : baseRootY + 140 * scale;
+    const lowestSoleY = Math.max(soleL, soleR);
+
+    // Corrige altura vertical para que a sola do pé toque com precisão o piso e a sombra de contato,
+    // permitindo deslocamento vertical de corpo inteiro apenas para ações deliberadas (como sentar ou pular)
+    const groundDelta = floorY - lowestSoleY;
+    const isDeliberateVerticalShift = Math.abs(snapshot.rootOffsetY) > 8;
+    const groundedRootY =
+      baseRootY + groundDelta + (isDeliberateVerticalShift ? snapshot.rootOffsetY * scale : 0);
 
     const worldTransforms = animator.skeleton.computeWorldTransforms(
       centerX,
@@ -150,7 +158,9 @@ export class Renderer {
       } else if (binding.slot === 'hairStrandR') {
         dynamicZ = yaw < -0.14 ? 18 : 24;
       } else if (binding.slot === 'upperArmL' || binding.slot === 'forearmL' || binding.slot === 'handL') {
-        dynamicZ = yaw > 0.25 ? binding.zIndex - 2 : binding.zIndex;
+        dynamicZ = yaw > 0.48 ? 10 : binding.zIndex;
+      } else if (binding.slot === 'upperArmR' || binding.slot === 'forearmR' || binding.slot === 'handR') {
+        dynamicZ = yaw < -0.48 ? 10 : binding.zIndex;
       }
       return { binding, dynamicZ };
     });
@@ -296,23 +306,23 @@ export class Renderer {
       parallaxY = headState.pitch * 5.8 * scale;
     } else if (binding.slot === 'hairBack') {
       parallaxX = -headState.yaw * 10 * scale;
-      extraRot = hairAngles.hairBack * 0.75;
+      extraRot = hairAngles.hairBack * 0.96;
     } else if (binding.slot === 'hairFront') {
       parallaxX = headState.yaw * 7.5 * scale;
       parallaxY = headState.pitch * 3 * scale;
-      extraRot = hairAngles.bangs * 0.42;
+      extraRot = hairAngles.bangs * 0.65;
     } else if (binding.slot === 'hairStrandL') {
       parallaxX = headState.yaw * 5 * scale;
-      extraRot = hairAngles.strandL;
+      extraRot = hairAngles.strandL * 1.12;
     } else if (binding.slot === 'hairStrandR') {
       parallaxX = headState.yaw * 5 * scale;
-      extraRot = hairAngles.strandR;
+      extraRot = hairAngles.strandR * 1.12;
     } else if (binding.slot === 'head') {
       parallaxX = headState.yaw * 4 * scale;
       parallaxY = headState.pitch * 3 * scale;
     } else if (binding.slot === 'chest') {
-      // Respiração natural: o tórax/peito sobe e expande suavemente sem esticar o restante do corpo
-      parallaxY = -breathAmount * 2.35 * scale;
+      // Respiração natural: o tórax/peito sobe e expande suavemente acompanhando o movimento do tronco
+      parallaxY = -breathAmount * 1.9 * scale;
     }
 
     ctx.translate(bone.startX + parallaxX, bone.startY + parallaxY);
@@ -330,7 +340,7 @@ export class Renderer {
       ctx.scale(turnCompress, 1);
     } else if (binding.slot === 'chest') {
       const breathScaleX = 1 + breathAmount * 0.015;
-      const breathScaleY = 1 + breathAmount * 0.024;
+      const breathScaleY = 1 + breathAmount * 0.022;
       ctx.scale(breathScaleX, breathScaleY);
     } else if (binding.slot === 'eyes') {
       const turnCompress = 1 - Math.abs(headState.yaw) * 0.14;
@@ -344,15 +354,15 @@ export class Renderer {
       }
 
       if (blinkVal > 0.45) {
-        // Restaura escala vertical para desenhar cílios nítidos na piscada
+        // Restaura escala vertical para desenhar cílios suaves na piscada
         ctx.scale(1, 1 / eyeOpenScale);
-        ctx.strokeStyle = '#3B2335';
-        ctx.lineWidth = Math.max(1.5, 1.8 * scale);
+        ctx.strokeStyle = '#4D3244';
+        ctx.lineWidth = Math.max(1.15, 1.35 * scale);
         ctx.lineCap = 'round';
         const leftX = ox + drawW * 0.23;
         const rightX = ox + drawW * 0.77;
-        const lidW = drawW * 0.18;
-        const curveDip = (headState.expression === 'happy' ? -2.4 : 2.2) * scale * blinkVal;
+        const lidW = drawW * 0.17;
+        const curveDip = (headState.expression === 'happy' ? -1.8 : 1.5) * scale * blinkVal;
         for (const ex of [leftX, rightX]) {
           ctx.beginPath();
           ctx.moveTo(ex - lidW, 0);
@@ -364,25 +374,36 @@ export class Renderer {
       return;
     } else if (binding.slot === 'mouth') {
       const turnCompress = 1 - Math.abs(headState.yaw) * 0.12;
-      const open =
+      const rawOpen =
         headState.expression === 'surprised'
-          ? Math.max(0.55, headState.mouthOpen)
+          ? Math.max(0.42, headState.mouthOpen)
           : headState.mouthOpen;
+      const open = Math.min(0.75, rawOpen);
       ctx.scale(turnCompress, 1);
-      if (open > 0.12) {
-        const mouthW = drawW * 0.44;
-        const mouthH = Math.max(1.8 * scale, drawH * (0.35 + open * 0.58));
-        ctx.fillStyle = '#9D3B5E';
-        ctx.strokeStyle = '#4B2133';
-        ctx.lineWidth = Math.max(1, 1.15 * scale);
+      if (open > 0.14) {
+        const mouthW = drawW * (0.2 + open * 0.08);
+        const mouthH = Math.max(0.7 * scale, drawH * (0.14 + open * 0.24));
+
+        // Boca anime delicada em rosa suave, sem borda escura assustadora
+        ctx.fillStyle = '#E06D8D';
         ctx.beginPath();
-        ctx.ellipse(0, 0.5 * scale, mouthW, mouthH, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 0.35 * scale, mouthW, mouthH, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        // Língua suave clara na base
+        ctx.fillStyle = '#FFB7C8';
+        ctx.beginPath();
+        ctx.ellipse(0, 0.35 * scale + mouthH * 0.32, mouthW * 0.65, mouthH * 0.46, 0, 0, Math.PI);
+        ctx.fill();
+
+        // Traço superior delicado
+        ctx.strokeStyle = '#964E63';
+        ctx.lineWidth = Math.max(0.55, 0.65 * scale);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-mouthW * 0.95, 0.2 * scale);
+        ctx.quadraticCurveTo(0, 0.35 * scale - mouthH * 0.95, mouthW * 0.95, 0.2 * scale);
         ctx.stroke();
-        ctx.fillStyle = '#F79BB5';
-        ctx.beginPath();
-        ctx.ellipse(0, mouthH * 0.35, mouthW * 0.62, mouthH * 0.42, 0, 0, Math.PI);
-        ctx.fill();
       } else {
         ctx.drawImage(img, ox, oy, drawW, drawH);
       }
@@ -1084,18 +1105,18 @@ export class Renderer {
     }
     ctx.stroke();
 
-    // Boca expressiva (com abertura para fala)
+    // Boca expressiva delicada (com abertura suave para fala)
     const mouthY = 19.5 * scale;
-    ctx.strokeStyle = '#924D6B';
-    ctx.fillStyle = '#D96D94';
-    ctx.lineWidth = 1.6 * scale;
+    ctx.strokeStyle = '#964E63';
+    ctx.fillStyle = '#E06D8D';
+    ctx.lineWidth = Math.max(0.6, 0.75 * scale);
     ctx.lineCap = 'round';
 
     const open = headState.mouthOpen;
     if (open > 0.15 || headState.expression === 'surprised') {
-      const openH = Math.max(3.2 * scale, open * 7 * scale);
+      const openH = Math.max(2.0 * scale, open * 4.5 * scale);
       ctx.beginPath();
-      ctx.ellipse(0, mouthY, 4.2 * scale, openH * 0.65, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, mouthY, 2.8 * scale, openH * 0.45, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     } else if (

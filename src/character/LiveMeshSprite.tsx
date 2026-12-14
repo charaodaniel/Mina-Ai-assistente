@@ -238,37 +238,57 @@ const VERTEX_SHADER_SRC = `
     float walkPelvisSway = sin(walkCycle) * 0.013;
     dx += walkPelvisSway * (waistHipMask * 0.9 + lowerBodyMask * 0.45) * u_walk * u_intensity;
 
-    // Leve inclinação postural superior acompanhando a troca de peso
-    float postureLean = sin(t * swaySpeed + 0.35) * (0.0062 + u_moodShyness * 0.003) * u_intensity;
-    dx += postureLean * max(0.0, 0.56 - v) * upperBody;
+    // Leve inclinação postural em S (quadril e tronco superior em balanço contínuo)
+    float bodyFlowCurve =
+      sin(t * swaySpeed + 0.35) * 0.72 +
+      sin(t * 0.31 + 1.45) * 0.28;
+    float postureLean = bodyFlowCurve * (0.0082 + u_moodShyness * 0.0032) * u_intensity;
+    dx += postureLean * max(0.0, 0.58 - v) * upperBody;
+    dx -= bodyFlowCurve * 0.0024 * waistHipMask * u_intensity;
 
-    // 2. Respiração sutil no tórax e ombros (sem fazer o corpo inteiro pular)
-    float breathRate = mix(1.75, 2.35, u_talk * 0.45 + u_moodEnergy * 0.25) * (1.0 - u_idleRest * 0.22);
-    float breathCycle = clamp(0.5 + 0.5 * sin(t * breathRate) + stretchLift * 0.55, 0.0, 1.35);
-    float chestMask = bell(u, 0.5, 0.17) * bell(v, 0.30, 0.11);
-    dy -= breathCycle * (0.0044 + u_idleStretch * 0.0032) * chestMask * u_intensity;
-    dx += (u - 0.5) * breathCycle * (0.0085 + u_idleStretch * 0.005) * chestMask * u_intensity;
+    // 2. Respiração orgânica de corpo inteiro (tórax, tronco, ombros, cabeça, braços e cabelo)
+    float breathRate = mix(1.62, 2.22, u_talk * 0.42 + u_moodEnergy * 0.22) * (1.0 - u_idleRest * 0.22);
+    float breathIn = 0.5 - 0.5 * cos(t * breathRate);
+    float breathTorsoLag = 0.5 - 0.5 * cos(t * breathRate - 0.45);
+    float breathArmLag = 0.5 - 0.5 * cos(t * breathRate - 0.75);
+    float breathHeadLag = 0.5 - 0.5 * cos(t * breathRate - 0.98);
+    float breathCycle = clamp(breathIn + stretchLift * 0.55, 0.0, 1.35);
 
-    // 3. Movimento contínuo do cabelo (ondas descendo da raiz até as pontas)
+    float chestMask = bell(u, 0.5, 0.175) * bell(v, 0.30, 0.115);
+    float ribTrunkMask = bell(u, 0.5, 0.22) * smoothstep(0.56, 0.23, v);
+    float headMask = smoothstep(0.248, 0.145, v);
+    float shoulderFollowMask = bell(v, 0.31, 0.125);
+
+    // Tórax sobe e expande suavemente enquanto tronco, costelas e ombros acompanham em cascata
+    dy -= breathCycle * (0.0052 + u_idleStretch * 0.0034) * chestMask * u_intensity;
+    dx += (u - 0.5) * breathCycle * (0.0095 + u_idleStretch * 0.0052) * chestMask * u_intensity;
+    dy -= breathTorsoLag * (0.0032 + u_idleStretch * 0.0024) * ribTrunkMask * u_intensity;
+    dy -= (breathTorsoLag - 0.5) * 0.0026 * shoulderFollowMask * u_intensity;
+    dx += (u - 0.5) * (breathTorsoLag - 0.5) * 0.0042 * shoulderFollowMask * u_intensity;
+    // Joelhos e cintura suavizam sutilmente na expiração para dar peso vivo
+    dy += (1.0 - breathIn) * 0.0018 * (waistHipMask * 0.65 + kneeMask * 0.45) * u_intensity;
+
+    // 3. Movimento contínuo do cabelo (ondas + reação em atraso à respiração e balanço do tronco)
     float outerHair = smoothstep(0.06, 0.18, abs(u - 0.5));
     float hairBand = smoothstep(0.04, 0.14, v) * smoothstep(0.56, 0.34, v);
     float hairTips = bell(v, 0.39, 0.14) * smoothstep(0.09, 0.22, abs(u - 0.5));
     float hairMask = clamp(outerHair * hairBand + hairTips * 0.75, 0.0, 1.0) * faceProtect;
 
     float windEnergy = 1.0 + u_talk * 0.32 + u_greet * 0.45 + u_react * 0.5 + u_moodEnergy * 0.18;
-    float hairWave1 = sin(t * 2.1 - v * 11.5 + u * 3.4);
-    float hairWave2 = sin(t * 3.35 - v * 16.5 - u * 4.8) * 0.42;
+    float hairWave1 = sin(t * 1.95 - v * 11.0 + u * 3.2);
+    float hairWave2 = sin(t * 3.15 - v * 16.0 - u * 4.5) * 0.42;
     float hairGust = 0.78 + 0.22 * sin(t * 0.65 + 0.7);
-    dx += (hairWave1 + hairWave2) * 0.0078 * hairGust * windEnergy * hairMask * u_intensity;
-    dy += cos(t * 2.1 - v * 9.5 + u * 2.0) * 0.0022 * windEnergy * hairMask * u_intensity;
+    float hairBodyLagX = -sin(t * swaySpeed - 0.55) * 0.0048 - bodyFlowCurve * 0.0036;
+    float hairBreathFloatY = -(breathArmLag - 0.5) * 0.0034;
+    dx += ((hairWave1 + hairWave2) * 0.0076 * hairGust * windEnergy + hairBodyLagX) * hairMask * u_intensity;
+    dy += (cos(t * 1.95 - v * 9.5 + u * 2.0) * 0.0022 * windEnergy + hairBreathFloatY) * hairMask * u_intensity;
 
-    // Franja e mechas superiores bem leves sem distorcer os olhos
+    // Franja e mechas superiores leves acompanhando a respiração sem distorcer os olhos
     float bangsMask = bell(v, 0.10, 0.06) * smoothstep(0.055, 0.14, abs(u - 0.5));
-    dx += sin(t * 2.5 - v * 12.0) * 0.0024 * bangsMask * u_intensity;
+    dx += (sin(t * 2.35 - v * 12.0) * 0.0025 - bodyFlowCurve * 0.0014) * bangsMask * u_intensity;
+    dy += hairBreathFloatY * 0.45 * bangsMask * u_intensity;
 
     // 4. Olhar para os lados enquanto espera + inclinação natural de cabeça + acenos
-    float headMask = smoothstep(0.248, 0.145, v);
-    float shoulderFollowMask = bell(v, 0.31, 0.12);
     float px = u - 0.5;
     float py = v - 0.225;
 
@@ -287,13 +307,17 @@ const VERTEX_SHADER_SRC = `
     dx += lookAround * 0.0095 * headMask * u_intensity;
     dx += lookAround * 0.0052 * shoulderFollowMask * u_intensity;
     dy += (u - 0.5) * lookAround * 0.0085 * shoulderFollowMask * u_intensity;
+    // Cabeça flutua sutilmente em resposta atrasada à respiração e balanço do tronco
+    dy -= (breathHeadLag - 0.5) * 0.0032 * headMask * u_intensity;
+    dx += sin(t * swaySpeed - 0.42) * 0.0022 * headMask * u_intensity;
     // Inércia suave do cabelo acompanhando a virada de cabeça
-    dx -= lookAround * 0.0042 * hairMask * u_intensity;
+    dx -= lookAround * 0.0046 * hairMask * u_intensity;
 
     // Gesto periódico curioso (inclina levemente a cabeça e volta)
     float periodicPulse = pow(max(0.0, sin(t * 0.44)), 3.0) * sin(t * 0.22);
     float idleHeadAngle =
-      sin(t * 0.68) * (0.021 + u_moodShyness * 0.015) +
+      sin(t * 0.68) * (0.024 + u_moodShyness * 0.015) +
+      sin(t * breathRate - 0.85) * 0.009 +
       periodicPulse * (0.032 + u_moodCuriosity * 0.022) +
       lookAround * 0.022 +
       u_idleLean * u_idleSide * 0.044 -
@@ -318,7 +342,7 @@ const VERTEX_SHADER_SRC = `
     dx += rotDx * headMask;
     dy += rotDy * headMask;
     // Leve inércia do cabelo lateral acompanhando a inclinação curiosa da cabeça
-    dx -= u_listenTilt * u_listenSide * 0.0048 * hairMask * u_intensity;
+    dx -= (u_listenTilt * u_listenSide * 0.0048 + idleHeadAngle * 0.14) * hairMask * u_intensity;
 
     // Aceno expressivo de cabeça ao falar, escutar com atenção ou reagir
     float listenNodWave =
@@ -346,14 +370,14 @@ const VERTEX_SHADER_SRC = `
 
     float greetWave = u_greet * (0.5 + 0.5 * sin(t * 7.5)) * smoothstep(0.12, 0.38, u) * smoothstep(0.42, 0.22, v);
     float gestureWave =
-      sin(t * 1.45 + 0.8) * (0.0042 + u_moodEnergy * 0.0028 + u_idleTap * 0.0032) +
+      sin(t * 1.45 + 0.8) * (0.0048 + u_moodEnergy * 0.0028 + u_idleTap * 0.0032) +
       u_talk * sin(t * 3.1 + u * 2.5) * 0.0055 * (0.45 + u_speechAmp) +
       u_greet * (sin(t * 7.5) * 0.038 + 0.015);
     dx += (gestureWave + armSwing * u_walk + greetWave * 0.045) * armMask * u_intensity;
-    // Durante respiração funda/alongamento, os braços afastam levemente dos ombros
-    dx += (u - 0.5) * stretchLift * 0.026 * armMask * u_intensity;
+    // Braços expandem e flutuam suavemente acompanhando a respiração do tórax + alongamento
+    dx += (u - 0.5) * (stretchLift * 0.026 + (breathArmLag - 0.5) * 0.012) * armMask * u_intensity;
     float armLift = (abs(armSwingL) * leftSide + abs(armSwingR) * rightSide) * 0.010 * u_walk - u_greet * 0.028 * smoothstep(0.2, 0.4, u);
-    dy -= (abs(gestureWave) * 0.38 + armLift + stretchLift * 0.0045) * armMask * u_intensity;
+    dy -= (abs(gestureWave) * 0.38 + armLift + stretchLift * 0.0045 + (breathArmLag - 0.5) * 0.0036) * armMask * u_intensity;
 
     // Inércia fluida do cabelo no deslocamento do passo
     float hairWalkFlow = -u_walkFacing * (0.018 + 0.010 * sin(walkCycle * 2.0 - v * 7.5));

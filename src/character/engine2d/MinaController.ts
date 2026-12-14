@@ -1,12 +1,12 @@
-import type { ExpressionId } from '../../types/mina';
+import type { ExpressionId, OutfitId } from '../../types/mina';
 import { Animator, type AnimatorSnapshot } from './Animator';
 import { AssetManager, type BodyPartSlot } from './AssetManager';
+import { resolveOutfitRigPreset } from './OutfitRigPresets';
 import { Renderer } from './Renderer';
 import {
   createDefaultMinaRigBindings,
   createMinaDelicatePresetBindings,
   createMinaDelicatePresetBones,
-  MINA_DELICATE_PNG_SOURCES,
   Rigging,
   type RigPackageJSON,
 } from './Rigging';
@@ -44,6 +44,8 @@ export class MinaController {
   private listeners: Set<StateListener> = new Set();
 
   private currentPreset: 'delicate-png' | 'vector-25d' = 'delicate-png';
+  private currentOutfitId: Exclude<OutfitId, 'led-matrix'> = 'delicate';
+  private outfitLoadToken = 0;
 
   constructor() {
     this.skeleton = new Skeleton(createMinaDelicatePresetBones());
@@ -51,7 +53,7 @@ export class MinaController {
     this.assets = new AssetManager();
     this.animator = new Animator(this.skeleton, this.rigging);
     if (typeof window !== 'undefined') {
-      void this.loadDelicateCutoutPreset();
+      void this.loadOutfitPreset('delicate');
     }
   }
 
@@ -59,20 +61,35 @@ export class MinaController {
     return this.currentPreset;
   }
 
-  async loadDelicateCutoutPreset(): Promise<void> {
+  getActiveOutfitId(): Exclude<OutfitId, 'led-matrix'> {
+    return this.currentOutfitId;
+  }
+
+  async loadOutfitPreset(outfitId?: OutfitId): Promise<void> {
+    const preset = resolveOutfitRigPreset(outfitId);
+    const token = ++this.outfitLoadToken;
     this.currentPreset = 'delicate-png';
-    for (const bone of createMinaDelicatePresetBones()) {
+    this.currentOutfitId = preset.id;
+
+    for (const bone of preset.createBones()) {
       this.skeleton.addBone(bone);
     }
-    for (const binding of createMinaDelicatePresetBindings()) {
+    for (const binding of preset.createBindings()) {
       this.rigging.updateBinding(binding.slot, binding);
     }
+
     this.assets.clearAll();
-    await this.assets.importSources(MINA_DELICATE_PNG_SOURCES);
+    await this.assets.importSources(preset.sources);
+    if (token !== this.outfitLoadToken) return;
     this.emitState();
   }
 
+  async loadDelicateCutoutPreset(): Promise<void> {
+    await this.loadOutfitPreset('delicate');
+  }
+
   loadVectorDefaultPreset(): void {
+    this.outfitLoadToken += 1;
     this.currentPreset = 'vector-25d';
     for (const bone of createDefaultMinaSkeletonBones()) {
       this.skeleton.addBone(bone);
