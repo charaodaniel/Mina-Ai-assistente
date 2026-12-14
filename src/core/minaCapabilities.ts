@@ -12,6 +12,11 @@ import type {
   SttMode,
   TimeLightingMode,
 } from '../types/mina';
+import {
+  getBridgeModeLabel,
+  isPhoneBridgeConfigured,
+  loadPhoneBridgeConfig,
+} from './deviceBridge';
 import { getVoiceMeta } from './voiceCatalog';
 
 export interface MinaFeatureEntry {
@@ -148,6 +153,14 @@ export const MINA_UPDATES_CATALOG: MinaFeatureEntry[] = [
       'Conecta diretamente à busca do Google integrada no Gemini (sem APIs externas extras) para consultar previsão do tempo, cotação do dólar/euro/cripto, conversão de moedas e notícias em tempo real por voz, chat ou atalhos em Atividades, exibindo as fontes do Google clicáveis no balão.',
   },
   {
+    id: 'v1-14-pwa-phone-control-and-media-links',
+    version: 'v1.14',
+    title: 'Controle de apps de mídia e ponte de automação no celular PWA',
+    status: 'active',
+    summary:
+      'Abre e busca direto no Spotify, YouTube Music e YouTube por voz, chat ou painel Atividades, e conecta a ponte configurável (MacroDroid, Tasker, Webhook ou Atalhos do iOS) para controlar volume físico do aparelho e abrir/buscar apps como Morpheus / Morpheus YT.',
+  },
+  {
     id: 'planned-roleplay-mode',
     version: 'Planejado',
     title: 'Modo Roleplay isolado',
@@ -226,7 +239,7 @@ const CONCISENESS_LABELS: Record<PersonalityConciseness, string> = {
 
 export function shouldAttachCapabilitiesContext(message: string): boolean {
   const lower = message.toLowerCase();
-  return /atualiza|novidade|novo|nova|mudou|mudança|vers[aã]o|vers[oõ]es|v1|primeira|come[cç]o|in[ií]cio|evolu[cç][aã]o|funcionalidade|recurso|fun[cç][aã]o|fun[cç][oõ]es|o que (voc[eê]|vc) (faz|pode|consegue|tem|era)|configura|ajuste|op[cç][aã]o|ativa|ativar|desativa|desativar|liga|ligar|desliga|desligar|habilita|desabilita|alterna|muda|mudar|troca|trocar|abre|abrir|mostra|mostrar|monitor|c[oó]digo|renderiza|voz local|voz na nuvem|volume|streaming|failover|mem[oó]ria|hist[oó]rico|persist[eê]ncia|vis[aã]o de tela|look di[aá]rio|movimento reduzido|qualidade|part[ií]cula|ilumina[cç][aã]o|pose|whisper|transcri[cç]|chamada por voz|oi mina|envio autom[aá]tico|roleplay|live2d|3d|temperamento|formalidade|prolix|curt|detalhad|simples|busca do google|google|tempo real|previs[aã]o|cota[cç][aã]o|moeda|d[oó]lar/.test(
+  return /atualiza|novidade|novo|nova|mudou|mudança|vers[aã]o|vers[oõ]es|v1|primeira|come[cç]o|in[ií]cio|evolu[cç][aã]o|funcionalidade|recurso|fun[cç][aã]o|fun[cç][oõ]es|o que (voc[eê]|vc) (faz|pode|consegue|tem|era)|configura|ajuste|op[cç][aã]o|ativa|ativar|desativa|desativar|liga|ligar|desliga|desligar|habilita|desabilita|alterna|muda|mudar|troca|trocar|abre|abrir|abra|toca|tocar|toque|procura|buscar|pesquisa|spotify|youtube|yt music|morpheus|m[uú]sica|v[ií]deo|celular|telefone|aparelho|aplicativo|\bapp\b|pwa|macrodroid|tasker|atalho|shortcut|webhook|mostra|mostrar|monitor|c[oó]digo|renderiza|voz local|voz na nuvem|volume|streaming|failover|mem[oó]ria|hist[oó]rico|persist[eê]ncia|vis[aã]o de tela|look di[aá]rio|movimento reduzido|qualidade|part[ií]cula|ilumina[cç][aã]o|pose|whisper|transcri[cç]|chamada por voz|oi mina|envio autom[aá]tico|roleplay|live2d|3d|temperamento|formalidade|prolix|curt|detalhad|simples|busca do google|google|tempo real|previs[aã]o|cota[cç][aã]o|moeda|d[oó]lar/.test(
     lower
   );
 }
@@ -241,6 +254,8 @@ export function buildCapabilitiesAndSettingsContext(params: {
   const isLocalVoice =
     settings.voiceProvider === 'local' ||
     settings.voiceName.startsWith('local:');
+  const bridgeConfig = loadPhoneBridgeConfig();
+  const bridgeConfigured = isPhoneBridgeConfigured(bridgeConfig);
 
   const activeFeatures = MINA_UPDATES_CATALOG.filter((f) => f.status === 'active')
     .map((f) => `[${f.version}] ${f.title}: ${f.summary}`)
@@ -264,7 +279,8 @@ export function buildCapabilitiesAndSettingsContext(params: {
     `Memória contextual entre conversas: ${settings.memoryEnabled ? 'ATIVADA' : 'DESATIVADA'} | Salvar histórico neste navegador: ${settings.persistenceEnabled ? 'ATIVADO' : 'DESATIVADO'}`,
     `Visão de tela (auto-percepção): ${settings.selfVisionEnabled ? 'ATIVADA' : 'DESATIVADA'} | Troca diária automática de visual: ${settings.dailyAutoLook ? 'ATIVADA' : 'DESATIVADA'}`,
     `Busca do Google no Gemini (clima, cotações e web): ${settings.webSearchEnabled ? 'ATIVADA' : 'DESATIVADA'}`,
-    `Qualidade visual: ${QUALITY_LABELS[settings.characterQuality]} | Movimento reduzido: ${settings.reducedMotion ? 'ATIVADO' : 'DESATIVADO'} | Partículas/movimento ambiente: ${appearance.ambientMotion ? 'ATIVADO' : 'DESATIVADO'}`,
+    `Controle do celular e ponte PWA: Modo ${getBridgeModeLabel(bridgeConfig.mode)} | Ponte de automação (volume físico / Morpheus): ${bridgeConfigured ? 'CONFIGURADA E ATIVA' : 'AINDA NÃO CONFIGURADA'}${bridgeConfig.morpheusUriOrPackage ? ` | Pacote/URI Morpheus: ${bridgeConfig.morpheusUriOrPackage}` : ''}`,
+    `Qualidade visual: ${QUALITY_LABELS[settings.characterQuality]} | Movimento reduzido: ${settings.reducedMotion ? 'ATIVADO' : 'DESATIVADO'} | Partículas/movimento ambiente: ${appearance.ambientMotion ? 'ATIVADO' : 'DESATIVADO'} | Caminhada/passeio pelo quarto: ${appearance.walkAnimationEnabled !== false ? 'ATIVADO' : 'DESATIVADO'}`,
     `Iluminação: ${LIGHTING_LABELS[lightingMode]} | Modo de pose: ${POSE_LABELS[poseMode]} | Enquadramento: ${appearance.framing === 'portrait' ? 'Foco no rosto' : 'Corpo inteiro'}`,
     `Estilo de fala: Temperamento ${TEMPERAMENT_LABELS[settings.personality.temperament]}, Proximidade ${FORMALITY_LABELS[settings.personality.formality]}, Extensão ${CONCISENESS_LABELS[settings.personality.conciseness]}`,
   ];
@@ -275,7 +291,7 @@ export function buildCapabilitiesAndSettingsContext(params: {
 
   if (params.includeUpdates !== false) {
     blocks.push(
-      `Linha do tempo real de versões e recursos implementados desde a v1.0 até a v1.13:\n  * ${activeFeatures}`,
+      `Linha do tempo real de versões e recursos implementados desde a v1.0 até a v1.14:\n  * ${activeFeatures}`,
       `Recursos ainda NÃO disponíveis (em planejamento):\n  * ${plannedFeatures}`
     );
   }
@@ -402,6 +418,13 @@ export function formatSettingsChangeSummary(cmd: SettingsCommand): string[] {
       cmd.ambientMotion
         ? 'Movimento ambiente ativado'
         : 'Movimento ambiente desativado'
+    );
+  }
+  if (typeof cmd.walkAnimationEnabled === 'boolean') {
+    changes.push(
+      cmd.walkAnimationEnabled
+        ? 'Caminhada/passeio pelo quarto ativado'
+        : 'Caminhada/passeio pelo quarto desativado'
     );
   }
   if (cmd.lightingMode) {
@@ -544,6 +567,14 @@ export function detectClientSideSettingsFallback(
     else if (wantsEnable) cmd.ambientMotion = true;
   }
 
+  if (/\b(caminhar|passear|dar uma volta|andar pelo quarto|caminhada|passeio pela tela|modelo que caminhe)\b/.test(norm)) {
+    if (wantsDisable || /\b(fica parada|nao ande|para de andar|quietinha)\b/.test(norm)) {
+      cmd.walkAnimationEnabled = false;
+    } else if (wantsEnable || /\b(caminha|passeia|da uma volta|anda um pouco|comeca a andar|pode andar)\b/.test(norm)) {
+      cmd.walkAnimationEnabled = true;
+    }
+  }
+
   if (/\bwhisper\b/.test(norm)) {
     cmd.sttMode = 'local-whisper';
   } else if (/\b(transcricao na nuvem|ouvido na nuvem|stt na nuvem)\b/.test(norm)) {
@@ -552,7 +583,11 @@ export function detectClientSideSettingsFallback(
     cmd.sttMode = 'browser';
   }
 
-  const volMatch = norm.match(/\bvolume(?:\s+da\s+voz)?(?:\s+em|\s+para|\s+a)?\s*(\d{1,3})\s*%?/);
+  const isPhoneVolumeRequest =
+    /\b(celular|telefone|aparelho|sistema|dispositivo|midia)\b/.test(norm);
+  const volMatch = !isPhoneVolumeRequest
+    ? norm.match(/\bvolume(?:\s+da\s+voz)?(?:\s+em|\s+para|\s+a)?\s*(\d{1,3})\s*%?/)
+    : null;
   if (volMatch?.[1]) {
     const pct = Math.max(0, Math.min(100, Number(volMatch[1])));
     cmd.voiceVolume = Number((pct / 100).toFixed(2));

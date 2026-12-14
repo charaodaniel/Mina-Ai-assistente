@@ -4,6 +4,7 @@ import type {
   AppearancePatch,
   ChatRequestPayload,
   ChatStreamChunk,
+  DeviceCommand,
   ExpressionId,
   GroundingSource,
   ProviderHealthStatus,
@@ -24,6 +25,7 @@ export interface SendChatCallbacks {
   onAppearance?: (patch: AppearancePatch) => void;
   onAlert?: (alertCommand: AlertCommand) => void;
   onSettings?: (settingsCommand: SettingsCommand) => void;
+  onDevice?: (deviceCommand: DeviceCommand) => void;
   onGrounding?: (info: {
     groundingSources: GroundingSource[];
     searchQueries?: string[];
@@ -39,6 +41,7 @@ export interface SendChatResult {
   appearancePatch?: AppearancePatch;
   alertCommand?: AlertCommand;
   settingsCommand?: SettingsCommand;
+  deviceCommand?: DeviceCommand;
   groundingSources?: GroundingSource[];
   searchQueries?: string[];
   provider?: AIProviderId;
@@ -190,6 +193,7 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
         appearancePatch?: AppearancePatch;
         alertCommand?: AlertCommand;
         settingsCommand?: SettingsCommand;
+        deviceCommand?: DeviceCommand;
         groundingSources?: GroundingSource[];
         searchQueries?: string[];
         provider?: AIProviderId;
@@ -222,6 +226,9 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       if (data.settingsCommand) {
         callbacks?.onSettings?.(data.settingsCommand);
       }
+      if (data.deviceCommand) {
+        callbacks?.onDevice?.(data.deviceCommand);
+      }
       if (data.groundingSources && data.groundingSources.length > 0) {
         callbacks?.onGrounding?.({
           groundingSources: data.groundingSources,
@@ -235,6 +242,7 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
         appearancePatch: data.appearancePatch,
         alertCommand: data.alertCommand,
         settingsCommand: data.settingsCommand,
+        deviceCommand: data.deviceCommand,
         groundingSources: data.groundingSources,
         searchQueries: data.searchQueries,
         provider: data.provider,
@@ -260,6 +268,7 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
     let resolvedAppearance: AppearancePatch | undefined;
     let resolvedAlert: AlertCommand | undefined;
     let resolvedSettings: SettingsCommand | undefined;
+    let resolvedDevice: DeviceCommand | undefined;
     let resolvedGroundingSources: GroundingSource[] | undefined;
     let resolvedSearchQueries: string[] | undefined;
     let resolvedProvider: AIProviderId | undefined;
@@ -313,6 +322,9 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
           } else if (parsed.type === 'settings' && parsed.settingsCommand) {
             resolvedSettings = parsed.settingsCommand;
             callbacks?.onSettings?.(parsed.settingsCommand);
+          } else if (parsed.type === 'device' && parsed.deviceCommand) {
+            resolvedDevice = parsed.deviceCommand;
+            callbacks?.onDevice?.(parsed.deviceCommand);
           } else if (parsed.type === 'grounding' && parsed.groundingSources) {
             resolvedGroundingSources = parsed.groundingSources;
             resolvedSearchQueries = parsed.searchQueries;
@@ -341,6 +353,9 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
             if (parsed.settingsCommand) {
               resolvedSettings = parsed.settingsCommand;
             }
+            if (parsed.deviceCommand) {
+              resolvedDevice = parsed.deviceCommand;
+            }
             if (parsed.groundingSources && parsed.groundingSources.length > 0) {
               resolvedGroundingSources = parsed.groundingSources;
             }
@@ -366,6 +381,7 @@ class UnifiedBackendClientProvider implements ClientAIProvider {
       appearancePatch: resolvedAppearance,
       alertCommand: resolvedAlert,
       settingsCommand: resolvedSettings,
+      deviceCommand: resolvedDevice,
       groundingSources: resolvedGroundingSources,
       searchQueries: resolvedSearchQueries,
       provider: resolvedProvider,

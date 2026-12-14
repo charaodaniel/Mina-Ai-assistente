@@ -32,6 +32,9 @@ interface CharacterSpriteProps {
   speechAmplitude?: number;
   animationIntensity?: AnimationIntensity;
   touchImpulse?: TouchImpulse | null;
+  walkProgress?: number;
+  walkStridePhase?: number;
+  walkFacing?: 1 | -1;
   className?: string;
 }
 
@@ -180,6 +183,10 @@ export function hitTestMinaStage(
 
     u = (clientX - drawLeft) / Math.max(1, drawW);
     v = (clientY - drawTop) / Math.max(1, drawH);
+  }
+
+  if (target.dataset.minaFacing === '-1') {
+    u = 1.0 - u;
   }
 
   if (u < 0 || u > 1 || v < 0 || v > 1) {
@@ -436,6 +443,9 @@ export function CharacterSprite({
   speechAmplitude = 0,
   animationIntensity = 'normal',
   touchImpulse = null,
+  walkProgress = 0,
+  walkStridePhase = 0,
+  walkFacing = 1,
   className = '',
 }: CharacterSpriteProps) {
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
@@ -561,6 +571,9 @@ export function CharacterSprite({
         speechAmplitude={speechAmplitude}
         animationIntensity={animationIntensity}
         touchImpulse={touchImpulse}
+        walkProgress={walkProgress}
+        walkStridePhase={walkStridePhase}
+        walkFacing={walkFacing}
         className={className}
         onFallback={handleMeshFallback}
       />
@@ -574,6 +587,7 @@ export function CharacterSprite({
       data-mina-hit-target={variant === 'sprite' ? 'true' : undefined}
       data-mina-mask-key={src}
       data-mina-portrait={isPortrait ? '1' : '0'}
+      data-mina-facing={walkFacing ? String(walkFacing) : '1'}
       onError={() => setHasError(true)}
       className={`select-none pointer-events-none transition-[transform,opacity] duration-300 ease-out drop-shadow-[0_18px_38px_rgba(11,7,24,0.72)] ${
         isReady ? 'opacity-100' : 'opacity-0'

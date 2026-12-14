@@ -200,6 +200,67 @@ export interface GroundingSource {
   uri: string;
 }
 
+export type DeviceAppId =
+  | 'spotify'
+  | 'ytmusic'
+  | 'youtube'
+  | 'morpheus'
+  | 'custom';
+
+export type DeviceActionKind =
+  | 'open_media'
+  | 'system_volume'
+  | 'open_app'
+  | 'run_automation';
+
+export type DeviceVolumeOperation = 'up' | 'down' | 'mute' | 'unmute' | 'set';
+
+export interface DeviceCommand {
+  action: DeviceActionKind;
+  app?: DeviceAppId;
+  appLabel?: string;
+  query?: string;
+  volumeOp?: DeviceVolumeOperation;
+  volumePercent?: number;
+  automationName?: string;
+}
+
+export type PhoneBridgeMode =
+  | 'none'
+  | 'macrodroid'
+  | 'tasker'
+  | 'ios-shortcuts'
+  | 'custom-webhook';
+
+export interface PhoneBridgeConfig {
+  mode: PhoneBridgeMode;
+  webhookUrl: string;
+  webhookMethod: 'GET' | 'POST';
+  shortcutName: string;
+  morpheusUriOrPackage: string;
+  autoLaunchLinks: boolean;
+}
+
+export type DeviceActionStatus =
+  | 'launched'
+  | 'ready_to_tap'
+  | 'webhook_sent'
+  | 'needs_bridge'
+  | 'error';
+
+export interface DeviceActionRecord {
+  command: DeviceCommand;
+  status: DeviceActionStatus;
+  title: string;
+  subtitle: string;
+  primaryUrl?: string;
+  primaryLabel?: string;
+  fallbackUrl?: string;
+  fallbackLabel?: string;
+  bridgeUsed?: PhoneBridgeMode;
+  executedAt: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -209,6 +270,7 @@ export interface ChatMessage {
   expressionHint?: ExpressionId;
   groundingSources?: GroundingSource[];
   searchQueries?: string[];
+  deviceAction?: DeviceActionRecord;
   error?: boolean;
 }
 
@@ -232,6 +294,7 @@ export interface AppearanceSettings {
   characterPosition: CharacterPosition;
   animationIntensity: AnimationIntensity;
   ambientMotion: boolean;
+  walkAnimationEnabled?: boolean;
   expressionOverride: ExpressionId | 'auto';
   poseMode?: PoseMode;
 }
@@ -423,6 +486,7 @@ export interface SettingsCommand {
   characterQuality?: CharacterQuality;
   reducedMotion?: boolean;
   ambientMotion?: boolean;
+  walkAnimationEnabled?: boolean;
   lightingMode?: TimeLightingMode;
   poseMode?: PoseMode;
   temperament?: PersonalityTemperament;
@@ -471,6 +535,7 @@ export interface ChatStreamChunk {
     | 'appearance'
     | 'alert'
     | 'settings'
+    | 'device'
     | 'grounding'
     | 'provider'
     | 'done'
@@ -480,6 +545,7 @@ export interface ChatStreamChunk {
   appearancePatch?: AppearancePatch;
   alertCommand?: AlertCommand;
   settingsCommand?: SettingsCommand;
+  deviceCommand?: DeviceCommand;
   groundingSources?: GroundingSource[];
   searchQueries?: string[];
   provider?: AIProviderId;

@@ -32,9 +32,9 @@ export const RENDERER_CATALOG: Array<{
   },
   {
     id: '3d',
-    label: 'Modelo 3D (VRM / WebGL)',
+    label: 'Modelo 3D (Futuro / VRM)',
     description:
-      'Adaptador preparado na arquitetura para câmera, iluminação e malha 3D futuras.',
+      'Adaptador preparado na arquitetura para futura cena tridimensional e modelos VRM.',
     supported: false,
   },
 ];

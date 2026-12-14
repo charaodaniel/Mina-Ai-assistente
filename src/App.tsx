@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { ChevronLeft, ChevronRight, Compass } from 'lucide-react';
 import { CharacterViewport } from './character/CharacterViewport';
 import { AppearanceView } from './components/AppearanceView';
 import { BottomComposerBar } from './components/BottomComposerBar';
@@ -56,6 +57,8 @@ import { ActivitiesPanel } from './dock/ActivitiesPanel';
 import { ExpressionsPanel } from './dock/ExpressionsPanel';
 import { MemoryPanel } from './dock/MemoryPanel';
 import { PersonalityPanel } from './dock/PersonalityPanel';
+import { AnimationStudioModal } from './character/engine2d/AnimationStudioModal';
+import { exposeMinaGlobalAPI } from './character/engine2d/MinaController';
 import {
   DEFAULT_PERSONALITY,
   loadDockState,
@@ -125,14 +128,45 @@ export default function App() {
     useState<PersistedCodeWorkspaceState>(() => loadCodeWorkspaceState());
   const [isMonitorExpanded, setIsMonitorExpanded] = useState(false);
   const [touchImpulse, setTouchImpulse] = useState<TouchImpulse | null>(null);
+  const [isAnimStudioOpen, setIsAnimStudioOpen] = useState(false);
+  const [useSkeletal25DStage, setUseSkeletal25DStage] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('mina.skeletal25d.stage') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleSkeletal25DStage = (enabled: boolean) => {
+    setUseSkeletal25DStage(enabled);
+    try {
+      window.localStorage.setItem('mina.skeletal25d.stage', String(enabled));
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  useEffect(() => {
+    exposeMinaGlobalAPI();
+  }, []);
   const [tapRipples, setTapRipples] = useState<
     Array<{ id: number; x: number; y: number; hitCharacter: boolean }>
   >([]);
+  const [roomPanX, setRoomPanX] = useState<number>(0.5);
+  const [roomOverflowPx, setRoomOverflowPx] = useState<number>(0);
+  const [isPanningRoom, setIsPanningRoom] = useState<boolean>(false);
+  const roomBgImgRef = useRef<HTMLImageElement | null>(null);
+  const panVelocityRef = useRef<number>(0);
+  const panInertiaRafRef = useRef<number>(0);
   const pointerDownRef = useRef<{
     id: number;
     x: number;
     y: number;
+    lastX: number;
+    lastTime: number;
     at: number;
+    startPanX: number;
+    isDraggingPan: boolean;
   } | null>(null);
   const touchSeqRef = useRef(0);
   const rippleTimersRef = useRef<number[]>([]);
@@ -292,6 +326,9 @@ export default function App() {
 
     if (typeof cmd.ambientMotion === 'boolean') {
       appearancePatch.ambientMotion = cmd.ambientMotion;
+    }
+    if (typeof cmd.walkAnimationEnabled === 'boolean') {
+      appearancePatch.walkAnimationEnabled = cmd.walkAnimationEnabled;
     }
     if (cmd.lightingMode) {
       appearancePatch.lightingMode = cmd.lightingMode;
@@ -596,9 +633,42 @@ export default function App() {
     }
   }, [activeSection]);
 
+  const measureRoomOverflow = useCallback(() => {
+    const img = roomBgImgRef.current;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+    const natW = img?.naturalWidth || 1376;
+    const natH = img?.naturalHeight || 768;
+    const imgRatio = natW / Math.max(1, natH);
+    const renderedWidth = Math.max(vw, vh * imgRatio);
+    const overflow = Math.max(0, Math.round(renderedWidth - vw));
+    setRoomOverflowPx(overflow);
+    return overflow;
+  }, []);
+
+  useEffect(() => {
+    measureRoomOverflow();
+    const onResize = () => {
+      measureRoomOverflow();
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+    };
+  }, [measureRoomOverflow]);
+
   useEffect(() => {
     setRoomBgError(false);
+    setRoomPanX(0.5);
   }, [appearance.outfitId, appearance.skinId]);
+
+  useEffect(() => {
+    return () => {
+      if (panInertiaRafRef.current) {
+        window.cancelAnimationFrame(panInertiaRafRef.current);
+      }
+    };
+  }, []);
 
   const activeExpression: ExpressionId =
     appearance.expressionOverride === 'auto'
@@ -743,6 +813,66 @@ export default function App() {
     );
   };
 
+  const stopPanInertia = () => {
+    if (panInertiaRafRef.current) {
+      window.cancelAnimationFrame(panInertiaRafRef.current);
+      panInertiaRafRef.current = 0;
+    }
+    setIsPanningRoom(false);
+  };
+
+  const startPanInertia = (initialVelocityPxPerMs: number, overflow: number) => {
+    if (panInertiaRafRef.current) {
+      window.cancelAnimationFrame(panInertiaRafRef.current);
+      panInertiaRafRef.current = 0;
+    }
+    if (overflow <= 8 || Math.abs(initialVelocityPxPerMs) < 0.08) {
+      setIsPanningRoom(false);
+      return;
+    }
+
+    setIsPanningRoom(true);
+    let vel = Math.max(-2.6, Math.min(2.6, initialVelocityPxPerMs));
+    let lastTs = performance.now();
+
+    const step = (now: number) => {
+      const dt = Math.min(32, Math.max(4, now - lastTs));
+      lastTs = now;
+      vel *= Math.pow(0.92, dt / 16);
+
+      if (Math.abs(vel) < 0.025) {
+        panInertiaRafRef.current = 0;
+        setIsPanningRoom(false);
+        return;
+      }
+
+      let hitEdge = false;
+      setRoomPanX((prev) => {
+        const next = prev - (vel * dt) / overflow;
+        if (next <= 0) {
+          vel = 0;
+          hitEdge = true;
+          return 0;
+        }
+        if (next >= 1) {
+          vel = 0;
+          hitEdge = true;
+          return 1;
+        }
+        return next;
+      });
+
+      if (!hitEdge && Math.abs(vel) >= 0.025) {
+        panInertiaRafRef.current = window.requestAnimationFrame(step);
+      } else {
+        panInertiaRafRef.current = 0;
+        setIsPanningRoom(false);
+      }
+    };
+
+    panInertiaRafRef.current = window.requestAnimationFrame(step);
+  };
+
   const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (isInteractiveUiTarget(e.target)) {
@@ -750,17 +880,75 @@ export default function App() {
       return;
     }
     if (activeSection !== 'home') return;
+    stopPanInertia();
+    panVelocityRef.current = 0;
     pointerDownRef.current = {
       id: e.pointerId,
       x: e.clientX,
       y: e.clientY,
+      lastX: e.clientX,
+      lastTime: performance.now(),
       at: Date.now(),
+      startPanX: roomPanX,
+      isDraggingPan: false,
     };
+  };
+
+  const handleStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = pointerDownRef.current;
+    if (!start || start.id !== e.pointerId || activeSection !== 'home') return;
+
+    const dxFromStart = e.clientX - start.x;
+    const dyFromStart = e.clientY - start.y;
+
+    if (!start.isDraggingPan) {
+      if (
+        roomOverflowPx > 8 &&
+        Math.abs(dxFromStart) > 8 &&
+        Math.abs(dxFromStart) >= Math.abs(dyFromStart) * 0.75
+      ) {
+        start.isDraggingPan = true;
+        setIsPanningRoom(true);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Pointer capture pode falhar em navegadores móveis específicos
+        }
+      } else {
+        return;
+      }
+    }
+
+    const overflow = Math.max(1, roomOverflowPx);
+    const nextPanX = Math.max(0, Math.min(1, start.startPanX - dxFromStart / overflow));
+    const now = performance.now();
+    const dt = Math.max(4, now - start.lastTime);
+    const instantVel = (e.clientX - start.lastX) / dt;
+    panVelocityRef.current = panVelocityRef.current * 0.45 + instantVel * 0.55;
+    start.lastX = e.clientX;
+    start.lastTime = now;
+    setRoomPanX(nextPanX);
   };
 
   const handleStagePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const start = pointerDownRef.current;
     pointerDownRef.current = null;
+
+    if (start?.isDraggingPan) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore release error
+        }
+      }
+      if (!settings.reducedMotion) {
+        startPanInertia(panVelocityRef.current, roomOverflowPx);
+      } else {
+        setIsPanningRoom(false);
+      }
+      return;
+    }
 
     if (isInteractiveUiTarget(e.target)) {
       const targetEl = e.target instanceof Element ? e.target : null;
@@ -869,19 +1057,29 @@ export default function App() {
     !settings.reducedMotion &&
     settings.characterQuality !== 'eco';
 
+  const effectiveRoomPanX = activeSection === 'home' ? roomPanX : 0.5;
+  const roomPanOffsetPx = (0.5 - effectiveRoomPanX) * roomOverflowPx * 0.88;
+
   return (
     <div className="fixed inset-0 flex h-full w-full flex-col overflow-hidden bg-[#0B0818] text-[#F5F0FF]">
       {/* Camada 1: Cenário completo do quarto virtual com skin selecionada */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
         {!roomBgError && (
           <img
+            ref={roomBgImgRef}
             src={skinMeta.roomBgSrc ?? outfit.roomBgSrc}
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
+            onLoad={() => measureRoomOverflow()}
             onError={() => setRoomBgError(true)}
-            style={{ filter: `${skinMeta.roomFilter} ${timeLighting.cssFilter}` }}
-            className="h-full w-full object-cover transition-all duration-500"
+            style={{
+              filter: `${skinMeta.roomFilter} ${timeLighting.cssFilter}`,
+              objectPosition: `${(effectiveRoomPanX * 100).toFixed(2)}% 50%`,
+            }}
+            className={`h-full w-full object-cover ${
+              isPanningRoom ? '' : 'transition-all duration-300 ease-out'
+            }`}
           />
         )}
         <div
@@ -896,7 +1094,7 @@ export default function App() {
           aria-hidden="true"
           className="absolute inset-0 transition-all duration-500"
           style={{
-            background: `radial-gradient(circle at 50% 45%, ${expressionMeta.glowColor}, transparent 65%)`,
+            background: `radial-gradient(circle at ${(50 + (0.5 - effectiveRoomPanX) * 45).toFixed(1)}% 45%, ${expressionMeta.glowColor}, transparent 65%)`,
           }}
         />
         {showAmbientParticles && (
@@ -938,6 +1136,10 @@ export default function App() {
         }
         mouthState={chat.mouthState}
         touchImpulse={touchImpulse}
+        useSkeletal25DStage={useSkeletal25DStage}
+        isAnimStudioOpen={isAnimStudioOpen}
+        roomPanOffsetPx={roomPanOffsetPx}
+        isPanningRoom={isPanningRoom}
       />
 
       {/* Ondas visuais transitórias do toque no cenário ou na Mina */}
@@ -957,11 +1159,17 @@ export default function App() {
       {/* Camada 3: Interface holográfica preservada em 3 faixas sem colisões */}
       <div
         onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerUp}
         onPointerCancel={() => {
           pointerDownRef.current = null;
+          setIsPanningRoom(false);
         }}
-        className="relative z-20 flex h-full w-full flex-col overflow-hidden"
+        className={`relative z-20 flex h-full w-full flex-col overflow-hidden ${
+          activeSection === 'home' && roomOverflowPx > 8
+            ? 'touch-pan-y select-none'
+            : ''
+        }`}
       >
         <TopHudHeader
           appearance={appearance}
@@ -987,6 +1195,60 @@ export default function App() {
         {/* Área central: diálogos/painéis à esquerda + dock de funcionalidades à direita */}
         <main className="min-h-0 flex-1 flex items-stretch justify-between gap-4 px-3 sm:px-5 overflow-hidden">
           <div className="min-w-0 min-h-0 flex-1 flex flex-col overflow-hidden">
+            {activeSection === 'home' && roomOverflowPx > 24 && (
+              <div
+                data-mina-ui="true"
+                className="mt-1 flex items-center gap-1.5 self-center lg:self-start rounded-xl border border-[#C4A7FF]/22 bg-[#120C24]/68 px-2 py-1 backdrop-blur-md shadow-[0_6px_20px_rgba(8,5,18,0.45)]"
+              >
+                <button
+                  type="button"
+                  aria-label="Olhar para a esquerda do cenário"
+                  disabled={roomPanX <= 0.01}
+                  onClick={() => {
+                    stopPanInertia();
+                    setRoomPanX((p) => Math.max(0, Number((p - 0.28).toFixed(2))));
+                  }}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[#E5DAFF] transition-colors hover:bg-[#8B5CF6]/28 disabled:opacity-30"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPanInertia();
+                    setRoomPanX(0.5);
+                  }}
+                  title="Arraste para os lados na tela para explorar o cenário completo"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[11px] font-medium text-[#E5DAFF]/90 hover:bg-[#8B5CF6]/20"
+                >
+                  <Compass className="h-3 w-3 text-[#F5A8D5]" aria-hidden="true" />
+                  <span className="relative h-1.5 w-14 overflow-hidden rounded-full bg-white/15">
+                    <span
+                      style={{ left: `${Math.max(8, Math.min(92, roomPanX * 100))}%` }}
+                      className="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#F5A8D5] shadow-[0_0_6px_rgba(245,168,213,0.9)]"
+                    />
+                  </span>
+                  {Math.abs(roomPanX - 0.5) > 0.06 && (
+                    <span className="text-[10px] text-[#F5A8D5]">Centro</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Olhar para a direita do cenário"
+                  disabled={roomPanX >= 0.99}
+                  onClick={() => {
+                    stopPanInertia();
+                    setRoomPanX((p) => Math.min(1, Number((p + 0.28).toFixed(2))));
+                  }}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-[#E5DAFF] transition-colors hover:bg-[#8B5CF6]/28 disabled:opacity-30"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
             {activeSection === 'home' && (
               <FloatingDialogueOverlay
                 mode="bubble"
@@ -1015,6 +1277,7 @@ export default function App() {
                 onDismissSpontaneousReaction={chat.dismissSpontaneousReaction}
                 onReplayVoiceMessage={chat.replayVoiceMessage}
                 onOpenCodeMonitor={openCodeFromBubble}
+                onOpenPhoneBridgeSettings={() => setActiveSection('settings')}
               />
             )}
 
@@ -1041,6 +1304,7 @@ export default function App() {
                 }}
                 onReplayVoiceMessage={chat.replayVoiceMessage}
                 onOpenCodeMonitor={openCodeFromBubble}
+                onOpenPhoneBridgeSettings={() => setActiveSection('settings')}
                 responseConciseness={settings.personality.conciseness}
                 onChangeConciseness={(conciseness) =>
                   updatePersonality({ conciseness })
@@ -1132,6 +1396,9 @@ export default function App() {
                         'Mina, o que você está vendo na tela agora e o que acha da aparência que está usando?'
                       );
                     }}
+                    onOpenAnimStudio={() => setIsAnimStudioOpen(true)}
+                    useSkeletal25DStage={useSkeletal25DStage}
+                    onToggleSkeletal25DStage={handleToggleSkeletal25DStage}
                   />
                 )}
 
@@ -1194,6 +1461,7 @@ export default function App() {
                       await chat.sendMessage(prompt);
                     }}
                     onStartVoice={handleToggleMic}
+                    onOpenPhoneBridgeSettings={() => setActiveSection('settings')}
                   />
                 )}
 
@@ -1284,6 +1552,12 @@ export default function App() {
         }}
       />
       <OfflineIndicator />
+      <AnimationStudioModal
+        isOpen={isAnimStudioOpen}
+        onClose={() => setIsAnimStudioOpen(false)}
+        useSkeletal25DStage={useSkeletal25DStage}
+        onToggleSkeletal25DStage={handleToggleSkeletal25DStage}
+      />
     </div>
   );
 }

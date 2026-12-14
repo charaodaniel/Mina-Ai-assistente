@@ -25,6 +25,7 @@ const CHARACTER_STORAGE_KEYS = {
   animationIntensity: 'mina.character.animationIntensity',
   expressionOverride: 'mina.character.expressionOverride',
   poseMode: 'mina.character.poseMode',
+  walkAnimation: 'mina.character.walkAnimation',
 } as const;
 
 const LEGACY_APPEARANCE_KEY = 'mina_appearance_v1';
@@ -41,6 +42,7 @@ export const DEFAULT_CHARACTER_APPEARANCE: AppearanceSettings = {
   characterPosition: 'center',
   animationIntensity: 'normal',
   ambientMotion: true,
+  walkAnimationEnabled: true,
   expressionOverride: 'auto',
   poseMode: 'auto',
 };
@@ -157,6 +159,12 @@ export function loadCharacterAppearance(): AppearanceSettings {
         typeof legacy.ambientMotion === 'boolean'
           ? legacy.ambientMotion
           : DEFAULT_CHARACTER_APPEARANCE.ambientMotion,
+      walkAnimationEnabled:
+        readKey(CHARACTER_STORAGE_KEYS.walkAnimation) !== null
+          ? readKey(CHARACTER_STORAGE_KEYS.walkAnimation) === 'true'
+          : typeof legacy.walkAnimationEnabled === 'boolean'
+            ? legacy.walkAnimationEnabled
+            : DEFAULT_CHARACTER_APPEARANCE.walkAnimationEnabled,
       expressionOverride:
         (exprRaw as AppearanceSettings['expressionOverride']) ??
         legacy.expressionOverride ??
@@ -191,5 +199,8 @@ export function saveCharacterAppearance(settings: AppearanceSettings): void {
     settings.expressionOverride
   );
   writeKey(CHARACTER_STORAGE_KEYS.poseMode, settings.poseMode ?? 'auto');
+  if (typeof settings.walkAnimationEnabled === 'boolean') {
+    writeKey(CHARACTER_STORAGE_KEYS.walkAnimation, String(settings.walkAnimationEnabled));
+  }
   writeKey(LEGACY_APPEARANCE_KEY, JSON.stringify(settings));
 }

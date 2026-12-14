@@ -28,6 +28,9 @@ interface LiveMeshSpriteProps {
   speechAmplitude: number;
   animationIntensity: AnimationIntensity;
   touchImpulse?: TouchImpulse | null;
+  walkProgress?: number;
+  walkStridePhase?: number;
+  walkFacing?: 1 | -1;
   className?: string;
   onFallback: () => void;
 }
@@ -75,6 +78,9 @@ const VERTEX_SHADER_SRC = `
   uniform float u_touchAge;
   uniform vec2 u_touchUv;
   uniform float u_touchMode;
+  uniform float u_walk;
+  uniform float u_walkStride;
+  uniform float u_walkFacing;
 
   float bell(float x, float center, float radius) {
     float d = clamp(abs(x - center) / radius, 0.0, 1.0);
@@ -127,7 +133,7 @@ const VERTEX_SHADER_SRC = `
       u_idleSide * (0.82 + 0.18 * sin(t * 0.9)),
       clamp(u_idleStep * 0.85 + u_idleRest * 0.72 + u_idleLean * 0.35, 0.0, 0.92)
     );
-    weightShift *= 1.0 - u_idleStretch * 0.45 - u_listen * 0.28;
+    weightShift *= 1.0 - u_idleStretch * 0.45 - u_listen * 0.28 - clamp(u_walk * 0.85, 0.0, 0.85);
 
     // Oscilação contínua do quadril/cintura até os tornozelos (pés não ficam congelados)
     float hipSwayAmp =
@@ -203,6 +209,35 @@ const VERTEX_SHADER_SRC = `
     dx += (leftUnload * leftSide * (0.0055 + u_idleStep * 0.0055) - rightUnload * rightSide * (0.0055 + u_idleStep * 0.0055)) * ankleFootMask * u_intensity;
     dx += shyToeTurn * u_intensity;
 
+    // 1c. CICLO COMPLETO DE CAMINHADA VIVA (PERNAS, JOELHOS, PÉS, QUADRIS, TRONCO)
+    float walkCycle = u_walkStride;
+    float legPhaseL = sin(walkCycle);
+    float legPhaseR = -sin(walkCycle);
+
+    // Passo e projeção alternada das pernas para frente e para trás
+    float walkLegStride = (legPhaseL * leftSide + legPhaseR * rightSide) * 0.034 * lowerBodyMask;
+    dx += walkLegStride * u_walk * u_intensity;
+
+    // Flexão do joelho durante a fase de balanço (a perna que avança flexiona para cima e medial)
+    float kneeLiftL = pow(max(0.0, legPhaseL), 1.25);
+    float kneeLiftR = pow(max(0.0, legPhaseR), 1.25);
+    dy -= (kneeLiftL * leftSide + kneeLiftR * rightSide) * 0.020 * kneeMask * u_walk * u_intensity;
+    dx += (kneeLiftL * leftSide * 0.007 - kneeLiftR * rightSide * 0.007) * kneeMask * u_walk * u_intensity;
+
+    // Elevação e desembaraço dos pés do solo (foot clearance durante a passada)
+    float footLiftL = pow(max(0.0, legPhaseL), 1.45) * 0.028;
+    float footLiftR = pow(max(0.0, legPhaseR), 1.45) * 0.028;
+    dy -= (footLiftL * leftSide + footLiftR * rightSide) * ankleFootMask * u_walk * u_intensity;
+    dx += (legPhaseL * leftSide - legPhaseR * rightSide) * 0.015 * ankleFootMask * u_walk * u_intensity;
+
+    // Bobbing vertical do corpo (o tronco desce no contato e sobe na passagem do passo - 2x frequência)
+    float walkVerticalBob = (1.0 - cos(walkCycle * 2.0)) * 0.5;
+    dy -= walkVerticalBob * 0.013 * (torsoMask * 0.85 + upperBody * 0.95) * u_walk * u_intensity;
+
+    // Balanço pélvico e transferência de peso para a perna de apoio
+    float walkPelvisSway = sin(walkCycle) * 0.013;
+    dx += walkPelvisSway * (waistHipMask * 0.9 + lowerBodyMask * 0.45) * u_walk * u_intensity;
+
     // Leve inclinação postural superior acompanhando a troca de peso
     float postureLean = sin(t * swaySpeed + 0.35) * (0.0062 + u_moodShyness * 0.003) * u_intensity;
     dx += postureLean * max(0.0, 0.56 - v) * upperBody;
@@ -273,7 +308,8 @@ const VERTEX_SHADER_SRC = `
         u_listenWarm * u_listenSide * 0.024 -
         u_listenPause * u_listenSide * 0.026
       );
-    float headAngle = (idleHeadAngle + thinkHeadAngle + talkHeadAngle + listenHeadAngle) * u_intensity;
+    float walkHeadAngle = -walkPelvisSway * 0.72 + sin(walkCycle * 2.0 + 1.2) * 0.014;
+    float headAngle = (idleHeadAngle + thinkHeadAngle + talkHeadAngle + listenHeadAngle + walkHeadAngle * u_walk) * u_intensity;
 
     float ca = cos(headAngle);
     float sa = sin(headAngle);
@@ -294,7 +330,8 @@ const VERTEX_SHADER_SRC = `
        u_react * sin(t * 7.0) * 0.004) *
       headMask *
       u_intensity;
-    dy += talkNod;
+    float walkHeadNod = (1.0 - cos(walkCycle * 2.0)) * 0.0055 * headMask * u_intensity;
+    dy += (talkNod + walkHeadNod * u_walk);
     // Ombros acompanham muito sutilmente o aceno compreensivo
     dy += u_listenNod * listenNodWave * 0.35 * shoulderFollowMask * u_intensity;
 
@@ -302,18 +339,30 @@ const VERTEX_SHADER_SRC = `
     float armMask = smoothstep(0.11, 0.24, abs(u - 0.5)) * bell(v, 0.38, 0.16);
     float hemMask = smoothstep(0.42, 0.78, v) * smoothstep(0.88, 0.68, v) * smoothstep(0.04, 0.22, abs(u - 0.5));
 
+    // Balanço contralateral dos braços ao caminhar
+    float armSwingL = -legPhaseL;
+    float armSwingR = -legPhaseR;
+    float armSwing = (armSwingL * leftSide + armSwingR * rightSide) * 0.048;
+
+    float greetWave = u_greet * (0.5 + 0.5 * sin(t * 7.5)) * smoothstep(0.12, 0.38, u) * smoothstep(0.42, 0.22, v);
     float gestureWave =
       sin(t * 1.45 + 0.8) * (0.0042 + u_moodEnergy * 0.0028 + u_idleTap * 0.0032) +
       u_talk * sin(t * 3.1 + u * 2.5) * 0.0055 * (0.45 + u_speechAmp) +
-      u_greet * sin(t * 3.8) * 0.007;
-    dx += gestureWave * armMask * u_intensity;
+      u_greet * (sin(t * 7.5) * 0.038 + 0.015);
+    dx += (gestureWave + armSwing * u_walk + greetWave * 0.045) * armMask * u_intensity;
     // Durante respiração funda/alongamento, os braços afastam levemente dos ombros
     dx += (u - 0.5) * stretchLift * 0.026 * armMask * u_intensity;
-    dy -= (abs(gestureWave) * 0.38 + stretchLift * 0.0045) * armMask * u_intensity;
+    float armLift = (abs(armSwingL) * leftSide + abs(armSwingR) * rightSide) * 0.010 * u_walk - u_greet * 0.028 * smoothstep(0.2, 0.4, u);
+    dy -= (abs(gestureWave) * 0.38 + armLift + stretchLift * 0.0045) * armMask * u_intensity;
+
+    // Inércia fluida do cabelo no deslocamento do passo
+    float hairWalkFlow = -u_walkFacing * (0.018 + 0.010 * sin(walkCycle * 2.0 - v * 7.5));
+    dx += hairWalkFlow * hairMask * u_walk * u_intensity;
 
     float hemFlutter =
       (sin(t * 1.95 - v * 9.0 + u * 2.8) * 0.0048 * windEnergy) +
-      (weightShift * (0.0045 + u_idleStep * 0.0035));
+      (weightShift * (0.0045 + u_idleStep * 0.0035)) +
+      (sin(walkCycle + 0.4) * 0.024 * u_walk);
     dx += hemFlutter * hemMask * u_intensity;
 
     // 6. Impulso físico em tempo real ao tocar em regiões da personagem ou área vazia
@@ -573,6 +622,9 @@ export function LiveMeshSprite({
   speechAmplitude,
   animationIntensity,
   touchImpulse = null,
+  walkProgress = 0,
+  walkStridePhase = 0,
+  walkFacing = 1,
   className = '',
   onFallback,
 }: LiveMeshSpriteProps) {
@@ -592,6 +644,9 @@ export function LiveMeshSprite({
     speechAmplitude,
     animationIntensity,
     touchImpulse,
+    walkProgress,
+    walkStridePhase,
+    walkFacing,
   });
   const onFallbackRef = useRef(onFallback);
   onFallbackRef.current = onFallback;
@@ -609,6 +664,9 @@ export function LiveMeshSprite({
     speechAmplitude,
     animationIntensity,
     touchImpulse,
+    walkProgress,
+    walkStridePhase,
+    walkFacing,
   };
 
   const loadTextureRef = useRef<((nextSrc: string) => void) | null>(null);
@@ -711,6 +769,9 @@ export function LiveMeshSprite({
       touchAge: gl.getUniformLocation(program, 'u_touchAge'),
       touchUv: gl.getUniformLocation(program, 'u_touchUv'),
       touchMode: gl.getUniformLocation(program, 'u_touchMode'),
+      walk: gl.getUniformLocation(program, 'u_walk'),
+      walkStride: gl.getUniformLocation(program, 'u_walkStride'),
+      walkFacing: gl.getUniformLocation(program, 'u_walkFacing'),
       texture: gl.getUniformLocation(program, 'u_texture'),
     };
 
@@ -832,6 +893,7 @@ export function LiveMeshSprite({
     let smoothListenWarm = 0;
     let smoothListenSide = 1;
     let smoothListenAudio = 0;
+    let smoothWalk = 0;
     let activeTouchId = -1;
     let activeTouchStart = -10;
     let activeTouchU = 0.5;
@@ -942,6 +1004,11 @@ export function LiveMeshSprite({
         smoothListenSide += (targetListenSide - smoothListenSide) * listenMicroBlend;
         smoothListenAudio += (targetListenAudio - smoothListenAudio) * listenAudioBlend;
 
+        const targetWalk = params.walkProgress ?? 0;
+        const walkStride = params.walkStridePhase ?? 0;
+        const walkFacing = params.walkFacing ?? 1;
+        smoothWalk += (targetWalk - smoothWalk) * Math.min(1, dt * 7.5);
+
         const intensity = INTENSITY_FACTOR[params.animationIntensity] ?? 1;
 
         gl.clear(gl.COLOR_BUFFER_BIT);
@@ -975,6 +1042,9 @@ export function LiveMeshSprite({
         gl.uniform1f(uniforms.touchAge, touchAge);
         gl.uniform2f(uniforms.touchUv, activeTouchU, activeTouchV);
         gl.uniform1f(uniforms.touchMode, activeTouchMode);
+        gl.uniform1f(uniforms.walk, smoothWalk);
+        gl.uniform1f(uniforms.walkStride, walkStride);
+        gl.uniform1f(uniforms.walkFacing, walkFacing);
 
         gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
       }
@@ -1025,6 +1095,7 @@ export function LiveMeshSprite({
         data-mina-hit-target="true"
         data-mina-mask-key={maskKey ?? src}
         data-mina-portrait={isPortrait ? '1' : '0'}
+        data-mina-facing={walkFacing ? String(walkFacing) : '1'}
         className={`select-none pointer-events-none transition-opacity duration-300 ease-out drop-shadow-[0_18px_38px_rgba(11,7,24,0.72)] ${portraitClass}`}
       />
     </div>

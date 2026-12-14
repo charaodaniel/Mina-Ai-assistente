@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Eye,
+  Footprints,
   Grid3X3,
   MapPin,
   Palette,
@@ -10,6 +11,7 @@ import {
   Sun,
   Wand2,
 } from 'lucide-react';
+import { requestMinaWalk } from '../character/walkEngine';
 import { MINA_CHARACTER_PROFILE } from '../characters/characterRegistry';
 import { OUTFIT_CATALOG } from '../core/avatarEngine';
 import type {
@@ -40,6 +42,9 @@ interface AppearanceViewProps {
   onToggleDailyAutoLook: (enabled: boolean) => void;
   onAskMinaPickLook: () => void;
   onAskMinaCommentLook: () => void;
+  onOpenAnimStudio?: () => void;
+  useSkeletal25DStage?: boolean;
+  onToggleSkeletal25DStage?: (enabled: boolean) => void;
 }
 
 export function AppearanceView({
@@ -51,6 +56,9 @@ export function AppearanceView({
   onToggleDailyAutoLook,
   onAskMinaPickLook,
   onAskMinaCommentLook,
+  onOpenAnimStudio,
+  useSkeletal25DStage = false,
+  onToggleSkeletal25DStage,
 }: AppearanceViewProps) {
   const [copiedSpec, setCopiedSpec] = useState(false);
   const [showFullSheet, setShowFullSheet] = useState(false);
@@ -382,8 +390,8 @@ export function AppearanceView({
         </div>
       </section>
 
-      {/* Enquadramento e movimento ambiente */}
-      <section className="grid gap-4 sm:grid-cols-2">
+      {/* Enquadramento, movimento ambiente e caminhada pelo quarto */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-2xl border border-[#C4A7FF]/14 bg-[#120D24]/75 p-4">
           <h3 className="font-display text-sm font-semibold text-[#F5F0FF]">
             Enquadramento padrão
@@ -449,6 +457,98 @@ export function AppearanceView({
             <Sparkles className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
           </button>
         </div>
+
+        <div className="flex flex-col justify-between rounded-2xl border border-[#C4A7FF]/14 bg-[#120D24]/75 p-4 sm:col-span-2 lg:col-span-1">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-[#F5F0FF]">
+              Caminhar pela tela (Passeio vivo)
+            </h3>
+            <p className="mt-1 text-xs text-[#C4A7FF]/70">
+              Mina passeia pelo cenário, move braços, flexiona joelhos, eleva os pés e balança a cabeça como viva.
+            </p>
+          </div>
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={appearance.walkAnimationEnabled !== false}
+              onClick={() =>
+                onUpdateAppearance({
+                  walkAnimationEnabled: !(appearance.walkAnimationEnabled ?? true),
+                })
+              }
+              className={`flex-1 inline-flex items-center justify-between rounded-xl border px-3.5 py-2 text-xs font-medium transition-colors ${
+                appearance.walkAnimationEnabled !== false
+                  ? 'border-[#F5A8D5]/45 bg-[#8B5CF6]/24 text-[#F5F0FF]'
+                  : 'border-[#C4A7FF]/14 bg-[#0D091D]/60 text-[#C4A7FF]/70'
+              }`}
+            >
+              <span>
+                {appearance.walkAnimationEnabled !== false
+                  ? 'Passeio ativo'
+                  : 'Mina parada'}
+              </span>
+              <Footprints className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              title="Pedir para a Mina dar um passeio agora"
+              onClick={() => {
+                if (appearance.walkAnimationEnabled === false) {
+                  onUpdateAppearance({ walkAnimationEnabled: true });
+                }
+                requestMinaWalk();
+              }}
+              className="rounded-xl border border-[#C4A7FF]/25 bg-[#8B5CF6]/20 px-3 py-2 text-xs font-medium text-[#F5F0FF] hover:border-[#F5A8D5]/50 hover:bg-[#8B5CF6]/35 transition-colors whitespace-nowrap"
+            >
+              Passear agora
+            </button>
+          </div>
+        </div>
+
+        {onOpenAnimStudio && (
+          <div className="flex flex-col justify-between rounded-2xl border border-[#F5A8D5]/30 bg-gradient-to-br from-[#1C123B]/90 to-[#140D2A]/90 p-4 sm:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h3 className="font-display text-sm font-semibold text-[#F5F0FF] flex items-center gap-2">
+                  <Wand2 className="h-4 w-4 text-[#F5A8D5]" aria-hidden="true" />
+                  <span>Estúdio 2.5D · 23 Partes PNG Cortadas + Animações</span>
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[#C4A7FF]/80">
+                  Mina recortada em 23 PNGs transparentes (cabeça, olhos com piscada, boca, franja, cabelo, tórax com respiração natural e membros articulados) com 8 animações prontas para testar no celular.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {onToggleSkeletal25DStage && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={useSkeletal25DStage}
+                    onClick={() => onToggleSkeletal25DStage(!useSkeletal25DStage)}
+                    className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      useSkeletal25DStage
+                        ? 'border-emerald-400/60 bg-emerald-500/22 text-emerald-100 hover:bg-emerald-500/32'
+                        : 'border-[#F5A8D5]/45 bg-[#120D24]/90 text-[#FCE7F3] hover:bg-[#8B5CF6]/30'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+                    <span>
+                      {useSkeletal25DStage ? 'Mina 2.5D no Palco (ON)' : 'Aplicar Mina 2.5D no Palco'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenAnimStudio}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[#F5A8D5]/55 bg-[#8B5CF6]/30 px-4 py-2 text-xs font-semibold text-white hover:bg-[#8B5CF6]/45 transition-colors whitespace-nowrap"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+                  <span>Abrir Estúdio 2.5D</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 5. Posição, escala e intensidade das animações */}

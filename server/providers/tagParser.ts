@@ -3,6 +3,10 @@ import type {
   AlertCommand,
   AppearancePatch,
   CharacterQuality,
+  DeviceActionKind,
+  DeviceAppId,
+  DeviceCommand,
+  DeviceVolumeOperation,
   ExpressionId,
   NavigationSection,
   OutfitId,
@@ -376,17 +380,141 @@ export function parseSettingsSpec(spec: string): SettingsCommand | undefined {
   return Object.keys(cmd).length > 0 ? cmd : undefined;
 }
 
+const VALID_DEVICE_ACTIONS = new Set<DeviceActionKind>([
+  'open_media',
+  'system_volume',
+  'open_app',
+  'run_automation',
+]);
+
+const VALID_DEVICE_APPS = new Set<DeviceAppId>([
+  'spotify',
+  'ytmusic',
+  'youtube',
+  'morpheus',
+  'custom',
+]);
+
+function normalizeDeviceApp(raw: string): DeviceAppId {
+  const norm = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '');
+  if (norm === 'spotify') return 'spotify';
+  if (
+    norm === 'ytmusic' ||
+    norm === 'youtubemusic' ||
+    norm === 'yt-music' ||
+    norm === 'youtube_music'
+  ) {
+    return 'ytmusic';
+  }
+  if (norm === 'youtube' || norm === 'yt') return 'youtube';
+  if (
+    norm === 'morpheus' ||
+    norm === 'morpheusyt' ||
+    norm === 'morpheus-yt' ||
+    norm === 'morpheus_yt'
+  ) {
+    return 'morpheus';
+  }
+  return VALID_DEVICE_APPS.has(norm as DeviceAppId)
+    ? (norm as DeviceAppId)
+    : 'custom';
+}
+
+export function parseDeviceSpec(spec: string): DeviceCommand | undefined {
+  let action: DeviceActionKind | undefined;
+  let app: DeviceAppId | undefined;
+  let appLabel: string | undefined;
+  let query: string | undefined;
+  let volumeOp: DeviceVolumeOperation | undefined;
+  let volumePercent: number | undefined;
+  let automationName: string | undefined;
+
+  for (const part of spec.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const rawKey = part.slice(0, eqIdx).trim().toLowerCase();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!rawKey || !rawVal) continue;
+    const lowerVal = rawVal.toLowerCase();
+
+    if (
+      rawKey === 'action' &&
+      VALID_DEVICE_ACTIONS.has(lowerVal as DeviceActionKind)
+    ) {
+      action = lowerVal as DeviceActionKind;
+    } else if (rawKey === 'app') {
+      app = normalizeDeviceApp(rawVal);
+      if (app === 'custom' && !appLabel) {
+        appLabel = rawVal.slice(0, 60);
+      } else if (lowerVal.includes('morpheus') && lowerVal.includes('yt')) {
+        appLabel = 'Morpheus YT';
+      }
+    } else if (rawKey === 'applabel' || rawKey === 'label') {
+      appLabel = rawVal.slice(0, 60);
+    } else if (rawKey === 'query' || rawKey === 'q' || rawKey === 'search') {
+      query = rawVal.slice(0, 160);
+    } else if (rawKey === 'volume' || rawKey === 'vol') {
+      if (lowerVal === 'up' || lowerVal === 'aumentar' || lowerVal === '+') {
+        volumeOp = 'up';
+      } else if (
+        lowerVal === 'down' ||
+        lowerVal === 'diminuir' ||
+        lowerVal === 'abaixar' ||
+        lowerVal === '-'
+      ) {
+        volumeOp = 'down';
+      } else if (lowerVal === 'mute' || lowerVal === 'mutar' || lowerVal === 'mudo') {
+        volumeOp = 'mute';
+      } else if (lowerVal === 'unmute' || lowerVal === 'desmutar') {
+        volumeOp = 'unmute';
+      } else {
+        const n = Number(lowerVal.replace('%', ''));
+        if (Number.isFinite(n) && n >= 0 && n <= 100) {
+          volumeOp = 'set';
+          volumePercent = Math.round(n);
+        }
+      }
+    } else if (rawKey === 'automation' || rawKey === 'shortcut') {
+      automationName = rawVal.slice(0, 80);
+    }
+  }
+
+  if (!action) {
+    if (volumeOp) action = 'system_volume';
+    else if (query && app) action = 'open_media';
+    else if (app) action = 'open_app';
+    else if (automationName) action = 'run_automation';
+  }
+
+  if (!action) return undefined;
+
+  return {
+    action,
+    ...(app ? { app } : {}),
+    ...(appLabel ? { appLabel } : {}),
+    ...(query ? { query } : {}),
+    ...(volumeOp ? { volumeOp } : {}),
+    ...(typeof volumePercent === 'number' ? { volumePercent } : {}),
+    ...(automationName ? { automationName } : {}),
+  };
+}
+
 export function extractAndStripTags(raw: string): {
   expression?: ExpressionId;
   appearancePatch?: AppearancePatch;
   alertCommand?: AlertCommand;
   settingsCommand?: SettingsCommand;
+  deviceCommand?: DeviceCommand;
   cleaned: string;
 } {
   let expression: ExpressionId | undefined;
   let appearancePatch: AppearancePatch | undefined;
   let alertCommand: AlertCommand | undefined;
   let settingsCommand: SettingsCommand | undefined;
+  let deviceCommand: DeviceCommand | undefined;
 
   const cleaned = raw
     .replace(/\[\[mood:([a-z]+)\]\]\s*/gi, (_full, rawMood: string) => {
@@ -416,6 +544,13 @@ export function extractAndStripTags(raw: string): {
         settingsCommand = { ...(settingsCommand ?? {}), ...parsedSettings };
       }
       return '';
+    })
+    .replace(/\[\[device:([^\]]+)\]\]\s*/gi, (_full, rawDevice: string) => {
+      const parsedDevice = parseDeviceSpec(rawDevice);
+      if (parsedDevice) {
+        deviceCommand = parsedDevice;
+      }
+      return '';
     });
 
   return {
@@ -423,6 +558,7 @@ export function extractAndStripTags(raw: string): {
     appearancePatch,
     alertCommand,
     settingsCommand,
+    deviceCommand,
     cleaned,
   };
 }
@@ -436,6 +572,7 @@ export class StreamingTagFilter {
     appearancePatch?: AppearancePatch;
     alertCommand?: AlertCommand;
     settingsCommand?: SettingsCommand;
+    deviceCommand?: DeviceCommand;
   } {
     this.pending += chunk;
     let out = '';
@@ -443,6 +580,7 @@ export class StreamingTagFilter {
     let appearancePatch: AppearancePatch | undefined;
     let alertCommand: AlertCommand | undefined;
     let settingsCommand: SettingsCommand | undefined;
+    let deviceCommand: DeviceCommand | undefined;
 
     while (this.pending.length > 0) {
       const bracketIdx = this.pending.indexOf('[');
@@ -469,7 +607,7 @@ export class StreamingTagFilter {
 
       const closeIdx = this.pending.indexOf(']]');
       if (closeIdx === -1) {
-        if (this.pending.length > 280) {
+        if (this.pending.length > 320) {
           out += this.pending;
           this.pending = '';
         }
@@ -502,6 +640,9 @@ export class StreamingTagFilter {
           ...extracted.settingsCommand,
         };
       }
+      if (extracted.deviceCommand) {
+        deviceCommand = extracted.deviceCommand;
+      }
       if (extracted.cleaned) {
         out += extracted.cleaned;
       }
@@ -513,6 +654,7 @@ export class StreamingTagFilter {
       appearancePatch,
       alertCommand,
       settingsCommand,
+      deviceCommand,
     };
   }
 
@@ -522,6 +664,7 @@ export class StreamingTagFilter {
     appearancePatch?: AppearancePatch;
     alertCommand?: AlertCommand;
     settingsCommand?: SettingsCommand;
+    deviceCommand?: DeviceCommand;
   } {
     if (!this.pending) {
       return { text: '' };
@@ -534,6 +677,7 @@ export class StreamingTagFilter {
       appearancePatch: extracted.appearancePatch,
       alertCommand: extracted.alertCommand,
       settingsCommand: extracted.settingsCommand,
+      deviceCommand: extracted.deviceCommand,
     };
   }
 }

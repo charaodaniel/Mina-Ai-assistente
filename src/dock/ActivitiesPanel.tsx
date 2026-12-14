@@ -4,21 +4,40 @@ import {
   CloudSun,
   Compass,
   Coins,
+  Footprints,
   Gamepad2,
   MapPin,
   MessageSquare,
   Mic,
   Music2,
+  Play,
+  Settings,
+  Smartphone,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { requestMinaWalk } from '../character/walkEngine';
 import { MINA_CHARACTER_PROFILE } from '../characters/characterRegistry';
-import type { OutfitId, SkinId } from '../types/mina';
+import {
+  executeDeviceCommand,
+  getBridgeModeLabel,
+  isPhoneBridgeConfigured,
+  loadPhoneBridgeConfig,
+} from '../core/deviceBridge';
+import type {
+  DeviceAppId,
+  DeviceVolumeOperation,
+  OutfitId,
+  SkinId,
+} from '../types/mina';
 
 interface ActivitiesPanelProps {
   currentEnvironmentId?: SkinId;
   onVisitEnvironment?: (skinId: SkinId, outfitId?: OutfitId) => void;
   onStartConversationPrompt: (prompt: string, activityTitle?: string) => Promise<void>;
   onStartVoice: () => void;
+  onOpenPhoneBridgeSettings?: () => void;
 }
 
 const CURRENCY_OPTIONS = [
@@ -87,6 +106,7 @@ export function ActivitiesPanel({
   onVisitEnvironment,
   onStartConversationPrompt,
   onStartVoice,
+  onOpenPhoneBridgeSettings,
 }: ActivitiesPanelProps) {
   const environments = MINA_CHARACTER_PROFILE.universeEnvironments;
   const [weatherCity, setWeatherCity] = useState('São Paulo');
@@ -94,6 +114,37 @@ export function ActivitiesPanel({
   const [fxAmount, setFxAmount] = useState('100');
   const [fxFrom, setFxFrom] = useState('USD');
   const [fxTo, setFxTo] = useState('BRL');
+  const [mediaQuery, setMediaQuery] = useState('');
+  const [deviceFeedback, setDeviceFeedback] = useState<string | null>(null);
+  const bridgeConfig = loadPhoneBridgeConfig();
+  const bridgeConfigured = isPhoneBridgeConfigured(bridgeConfig);
+
+  const handleQuickAppLaunch = async (app: DeviceAppId, appLabel: string) => {
+    const cleanQuery = mediaQuery.trim();
+    const res = await executeDeviceCommand(
+      {
+        action: cleanQuery ? 'open_media' : 'open_app',
+        app,
+        appLabel,
+        ...(cleanQuery ? { query: cleanQuery } : {}),
+      },
+      bridgeConfig,
+      { forceLaunch: true }
+    );
+    setDeviceFeedback(res.subtitle);
+  };
+
+  const handleQuickPhoneVolume = async (op: DeviceVolumeOperation) => {
+    const res = await executeDeviceCommand(
+      {
+        action: 'system_volume',
+        volumeOp: op,
+      },
+      bridgeConfig,
+      { forceLaunch: true }
+    );
+    setDeviceFeedback(res.subtitle);
+  };
 
   const handleWeatherLookup = () => {
     const city = weatherCity.trim();
@@ -300,6 +351,102 @@ export function ActivitiesPanel({
         </div>
       </section>
 
+      {/* Controle rápido de apps e celular (PWA) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Smartphone className="h-4 w-4 text-[#F5A8D5]" aria-hidden="true" />
+            <h3 className="font-display text-base font-semibold text-[#E5DAFF]">
+              Controle de mídia e celular no PWA
+            </h3>
+          </div>
+          {onOpenPhoneBridgeSettings && (
+            <button
+              type="button"
+              onClick={onOpenPhoneBridgeSettings}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#C4A7FF]/80 hover:text-[#F5A8D5]"
+            >
+              <Settings className="h-3 w-3" aria-hidden="true" />
+              <span>
+                {bridgeConfigured
+                  ? getBridgeModeLabel(bridgeConfig.mode)
+                  : 'Configurar ponte'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-[#C4A7FF]/18 bg-[#160E2E]/78 p-4 space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              type="text"
+              value={mediaQuery}
+              onChange={(e) => setMediaQuery(e.target.value)}
+              placeholder="Música, artista ou vídeo para buscar nos apps..."
+              aria-label="Música ou vídeo para abrir no aplicativo"
+              className="min-w-0 flex-1 rounded-xl border border-[#C4A7FF]/22 bg-[#0D091D]/80 px-3 py-2 text-xs text-[#F5F0FF] placeholder:text-[#C4A7FF]/45 focus:border-[#F5A8D5]/60 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {(
+              [
+                { id: 'spotify', label: 'Spotify' },
+                { id: 'ytmusic', label: 'YT Music' },
+                { id: 'youtube', label: 'YouTube' },
+                { id: 'morpheus', label: 'Morpheus YT' },
+              ] as Array<{ id: DeviceAppId; label: string }>
+            ).map((app) => (
+              <button
+                key={app.id}
+                type="button"
+                onClick={() => void handleQuickAppLaunch(app.id, app.label)}
+                className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[#C4A7FF]/22 bg-[#0D091D]/80 px-3 py-2 text-xs font-medium text-[#F5F0FF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/50 hover:bg-[#8B5CF6]/25"
+              >
+                <Play className="h-3.5 w-3.5 text-[#F5A8D5] shrink-0" aria-hidden="true" />
+                <span>{app.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#C4A7FF]/12 pt-3">
+            <span className="text-xs text-[#C4A7FF]/80">
+              Volume do aparelho {bridgeConfigured ? `(${getBridgeModeLabel(bridgeConfig.mode)})` : '(requer ponte)'}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleQuickPhoneVolume('down')}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#C4A7FF]/22 bg-[#0D091D]/80 px-3 py-1.5 text-xs font-medium text-[#E5DAFF] transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+                <span>-</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleQuickPhoneVolume('mute')}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#C4A7FF]/22 bg-[#0D091D]/80 px-3 py-1.5 text-xs font-medium text-[#E5DAFF] transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+              >
+                <VolumeX className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+                <span>Mudo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleQuickPhoneVolume('up')}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-[#C4A7FF]/22 bg-[#0D091D]/80 px-3 py-1.5 text-xs font-medium text-[#E5DAFF] transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+              >
+                <Volume2 className="h-3.5 w-3.5 text-[#F5A8D5]" aria-hidden="true" />
+                <span>+</span>
+              </button>
+            </div>
+          </div>
+
+          {deviceFeedback && (
+            <p className="text-[11px] text-[#F5A8D5]/95">{deviceFeedback}</p>
+          )}
+        </div>
+      </section>
+
       {/* Ambientes da rotina da Mina */}
       {onVisitEnvironment && (
         <section className="space-y-3">
@@ -357,6 +504,32 @@ export function ActivitiesPanel({
           Disponíveis agora
         </h3>
         <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => {
+              requestMinaWalk();
+              setDeviceFeedback('Mina começou a passear pelo quarto!');
+              setTimeout(() => setDeviceFeedback(null), 3500);
+            }}
+            className="flex flex-col justify-between rounded-2xl border border-[#F5A8D5]/35 bg-gradient-to-br from-[#8B5CF6]/22 to-[#F5A8D5]/14 p-4 text-left transition-colors hover:border-[#F5A8D5]/60 hover:bg-[#8B5CF6]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5A8D5] sm:col-span-2"
+          >
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#F5F0FF]">
+                <Footprints
+                  className="h-4 w-4 shrink-0 text-[#F5A8D5]"
+                  aria-hidden="true"
+                />
+                <span>Passear pelo quarto agora (Caminhada viva 2D)</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#C4A7FF]/85">
+                Faz a Mina se levantar e caminhar livremente pela tela com ciclo articulado de pernas, elevação de passos, balanço contralateral de braços e inclinação suave de cabeça.
+              </p>
+            </div>
+            <span className="mt-3 text-xs font-semibold text-[#F5A8D5] flex items-center gap-1">
+              Iniciar caminhada no quarto →
+            </span>
+          </button>
+
           {ACTIVE_INTERACTIONS.map((item) => (
             <button
               key={item.title}

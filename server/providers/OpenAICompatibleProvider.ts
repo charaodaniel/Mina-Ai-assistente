@@ -2,7 +2,9 @@ import type {
   AIProviderId,
   AlertCommand,
   AppearancePatch,
+  DeviceCommand,
   ExpressionId,
+  GroundingSource,
   SettingsCommand,
   TokenUsageSnapshot,
 } from '../../src/types/mina.ts';
@@ -450,6 +452,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         appearancePatch: parsed.appearancePatch,
         alertCommand: parsed.alertCommand,
         settingsCommand: parsed.settingsCommand,
+        deviceCommand: parsed.deviceCommand,
         usage,
       };
     } catch (err) {
@@ -479,7 +482,12 @@ export class OpenAICompatibleProvider implements AIProvider {
     onSentiment?: (expression: ExpressionId) => void,
     onAppearance?: (patch: AppearancePatch) => void,
     onAlert?: (alertCommand: AlertCommand) => void,
-    onSettings?: (settingsCommand: SettingsCommand) => void
+    onSettings?: (settingsCommand: SettingsCommand) => void,
+    _onGrounding?: (info: {
+      groundingSources: GroundingSource[];
+      searchQueries?: string[];
+    }) => void,
+    onDevice?: (deviceCommand: DeviceCommand) => void
   ): Promise<ProviderGenerateResult> {
     if (!this.isConfigured()) {
       throw new ProviderRequestError(
@@ -524,6 +532,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         if (parsed.appearancePatch) onAppearance?.(parsed.appearancePatch);
         if (parsed.alertCommand) onAlert?.(parsed.alertCommand);
         if (parsed.settingsCommand) onSettings?.(parsed.settingsCommand);
+        if (parsed.deviceCommand) onDevice?.(parsed.deviceCommand);
         const cleaned = parsed.cleaned.trim();
         if (!cleaned) {
           throw new ProviderRequestError(
@@ -541,6 +550,7 @@ export class OpenAICompatibleProvider implements AIProvider {
           appearancePatch: parsed.appearancePatch,
           alertCommand: parsed.alertCommand,
           settingsCommand: parsed.settingsCommand,
+          deviceCommand: parsed.deviceCommand,
           usage:
             extractOpenAIUsage(data.usage ?? data.x_groq?.usage) ??
             estimateUsageFromMessages(messages, rawText),
@@ -555,6 +565,7 @@ export class OpenAICompatibleProvider implements AIProvider {
       let resolvedAppearance: AppearancePatch | undefined;
       let resolvedAlert: AlertCommand | undefined;
       let resolvedSettings: SettingsCommand | undefined;
+      let resolvedDevice: DeviceCommand | undefined;
       let resolvedUsage: TokenUsageSnapshot | undefined;
       const tagFilter = new StreamingTagFilter();
 
@@ -610,6 +621,10 @@ export class OpenAICompatibleProvider implements AIProvider {
             };
             onSettings?.(resolvedSettings);
           }
+          if (filtered.deviceCommand) {
+            resolvedDevice = filtered.deviceCommand;
+            onDevice?.(resolvedDevice);
+          }
           if (filtered.text.length > 0) {
             emittedAnyChunk = true;
             fullCleanText += filtered.text;
@@ -648,6 +663,10 @@ export class OpenAICompatibleProvider implements AIProvider {
         };
         onSettings?.(resolvedSettings);
       }
+      if (tail.deviceCommand) {
+        resolvedDevice = tail.deviceCommand;
+        onDevice?.(resolvedDevice);
+      }
       if (tail.text.length > 0) {
         emittedAnyChunk = true;
         fullCleanText += tail.text;
@@ -670,6 +689,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         appearancePatch: resolvedAppearance,
         alertCommand: resolvedAlert,
         settingsCommand: resolvedSettings,
+        deviceCommand: resolvedDevice,
         usage: resolvedUsage ?? estimateUsageFromMessages(messages, trimmed),
       };
     } catch (err) {
@@ -699,7 +719,7 @@ export class OpenAICompatibleProvider implements AIProvider {
 
 function cleanTtsInput(text: string): string {
   const cleaned = text
-    .replace(/\[\[(mood|look|alert|appearance):[^\]]*\]\]/gi, '')
+    .replace(/\[\[(mood|look|alert|appearance|settings|device):[^\]]*\]\]/gi, '')
     .replace(/[*_`#]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()

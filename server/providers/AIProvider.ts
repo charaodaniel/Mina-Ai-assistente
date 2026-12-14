@@ -3,6 +3,7 @@ import type {
   AlertCommand,
   AppearancePatch,
   AssistantMode,
+  DeviceCommand,
   ExpressionId,
   GroundingSource,
   PersonalityConfig,
@@ -41,6 +42,7 @@ export interface ProviderGenerateResult {
   appearancePatch?: AppearancePatch;
   alertCommand?: AlertCommand;
   settingsCommand?: SettingsCommand;
+  deviceCommand?: DeviceCommand;
   groundingSources?: GroundingSource[];
   searchQueries?: string[];
   usage?: TokenUsageSnapshot;
@@ -91,7 +93,8 @@ export interface AIProvider {
     onGrounding?: (info: {
       groundingSources: GroundingSource[];
       searchQueries?: string[];
-    }) => void
+    }) => void,
+    onDevice?: (deviceCommand: DeviceCommand) => void
   ): Promise<ProviderGenerateResult>;
   transcribeAudio?(
     input: ProviderTranscribeInput

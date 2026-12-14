@@ -2,6 +2,7 @@ import type {
   AIProviderId,
   AlertCommand,
   AppearancePatch,
+  DeviceCommand,
   ExpressionId,
   GroundingSource,
   ProviderHealthStatus,
@@ -332,6 +333,7 @@ export class ProviderManager {
         groundingSources: GroundingSource[];
         searchQueries?: string[];
       }) => void;
+      onDevice?: (deviceCommand: DeviceCommand) => void;
     }
   ): Promise<FailoverExecutionResult> {
     const candidates = this.buildCandidateChain(requestedId, autoFallback);
@@ -403,6 +405,10 @@ export class ProviderManager {
           (groundingInfo) => {
             ensureAnnounced();
             callbacks.onGrounding?.(groundingInfo);
+          },
+          (deviceCmd) => {
+            ensureAnnounced();
+            callbacks.onDevice?.(deviceCmd);
           }
         );
 

@@ -11,6 +11,8 @@ import type {
   AppSettings,
   CharacterAnimationState,
   ChatMessage,
+  DeviceActionRecord,
+  DeviceCommand,
   ExpressionId,
   GroundingSource,
   InteractionState,
@@ -27,6 +29,10 @@ import type {
   VoiceProviderId,
 } from '../types/mina';
 import { getClientProvider } from './aiProviderClient';
+import {
+  detectClientSideDeviceFallback,
+  executeDeviceCommand,
+} from './deviceBridge';
 import {
   touchInteractionEngine,
   type TouchReactionResult,
@@ -215,6 +221,7 @@ export function useChatManager(
   const appliedLookThisTurnRef = useRef(false);
   const appliedAlertThisTurnRef = useRef(false);
   const appliedSettingsThisTurnRef = useRef(false);
+  const appliedDeviceThisTurnRef = useRef(false);
   const notifiedCodeThisTurnRef = useRef(false);
 
   const appearanceSignature = options?.appearance
@@ -672,6 +679,7 @@ export function useChatManager(
         appliedLookThisTurnRef.current = false;
         appliedAlertThisTurnRef.current = false;
         appliedSettingsThisTurnRef.current = false;
+        appliedDeviceThisTurnRef.current = false;
         notifiedCodeThisTurnRef.current = false;
         let accumulatedStreamText = '';
         let screenContext: ScreenPerceptionContext | undefined;
@@ -713,8 +721,32 @@ export function useChatManager(
         let streamedSentiment: ExpressionId | undefined;
         let streamedGroundingSources: GroundingSource[] | undefined;
         let streamedSearchQueries: string[] | undefined;
+        let streamedDeviceAction: DeviceActionRecord | undefined;
+        let pendingDevicePromise: Promise<DeviceActionRecord> | null = null;
         let resolvedSettingsCmdThisTurn: SettingsCommand | undefined;
         let notifiedFailover = false;
+
+        const triggerDeviceForTurn = (cmd: DeviceCommand) => {
+          if (appliedDeviceThisTurnRef.current) return;
+          appliedDeviceThisTurnRef.current = true;
+          pendingDevicePromise = executeDeviceCommand(cmd).then((actionRecord) => {
+            streamedDeviceAction = actionRecord;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMessageId
+                  ? { ...msg, deviceAction: actionRecord }
+                  : msg
+              )
+            );
+            recordActivity(
+              'activity',
+              actionRecord.title,
+              actionRecord.subtitle,
+              15_000
+            );
+            return actionRecord;
+          });
+        };
 
         const result = await provider.sendMessage(
           {
@@ -784,6 +816,9 @@ export function useChatManager(
                 options?.onApplySettingsCommand?.(settingsCmd);
               }
             },
+            onDevice: (deviceCmd) => {
+              triggerDeviceForTurn(deviceCmd);
+            },
             onGrounding: (info) => {
               streamedGroundingSources = info.groundingSources;
               streamedSearchQueries = info.searchQueries;
@@ -831,6 +866,9 @@ export function useChatManager(
                     : {}),
                   ...(streamedSearchQueries?.length
                     ? { searchQueries: streamedSearchQueries }
+                    : {}),
+                  ...(streamedDeviceAction
+                    ? { deviceAction: streamedDeviceAction }
                     : {}),
                 };
                 setMessages((prev) => [...prev, firstReply]);
@@ -880,6 +918,18 @@ export function useChatManager(
           resolvedSettingsCmdThisTurn = effectiveSettings;
           options?.onApplySettingsCommand?.(effectiveSettings);
         }
+
+        const effectiveDevice =
+          result.deviceCommand ??
+          (!appliedDeviceThisTurnRef.current
+            ? detectClientSideDeviceFallback(trimmed)
+            : undefined);
+        if (effectiveDevice && !appliedDeviceThisTurnRef.current) {
+          triggerDeviceForTurn(effectiveDevice);
+        }
+        const resolvedDeviceAction = pendingDevicePromise
+          ? await pendingDevicePromise
+          : streamedDeviceAction;
 
         const finalReplyText = result.text.trim();
         const usedProviderId = result.provider ?? settings.activeProvider;
@@ -954,6 +1004,9 @@ export function useChatManager(
             ...(resolvedSearchQueries?.length
               ? { searchQueries: resolvedSearchQueries }
               : {}),
+            ...(resolvedDeviceAction
+              ? { deviceAction: resolvedDeviceAction }
+              : {}),
           };
           setMessages((prev) => [...prev, finalizedMsg!]);
         } else {
@@ -969,6 +1022,9 @@ export function useChatManager(
                   : {}),
                 ...(resolvedSearchQueries?.length
                   ? { searchQueries: resolvedSearchQueries }
+                  : {}),
+                ...(resolvedDeviceAction
+                  ? { deviceAction: resolvedDeviceAction }
                   : {}),
               };
               return finalizedMsg;

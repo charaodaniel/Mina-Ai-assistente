@@ -1,5 +1,22 @@
-import { ExternalLink, Loader2, Monitor, Search, Square, Volume2 } from 'lucide-react';
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  Loader2,
+  Monitor,
+  Music2,
+  RotateCw,
+  Search,
+  Settings,
+  Smartphone,
+  Square,
+  Volume2,
+} from 'lucide-react';
 import { extractCodeSnapshotsFromMessages } from '../core/codeWorkspace';
+import {
+  executeDeviceCommand,
+  isSafeExternalUrl,
+} from '../core/deviceBridge';
 import { EXPRESSIONS_CATALOG } from '../core/expressionsManager';
 import type { ChatMessage } from '../types/mina';
 
@@ -12,6 +29,7 @@ interface BubbleRendererProps {
   compact?: boolean;
   onReplayVoice: (message: ChatMessage) => Promise<void>;
   onOpenCodeMonitor?: (messageId: string) => void;
+  onOpenPhoneBridgeSettings?: () => void;
 }
 
 function formatTime(timestamp: number): string {
@@ -34,7 +52,9 @@ export function BubbleRenderer({
   compact = false,
   onReplayVoice,
   onOpenCodeMonitor,
+  onOpenPhoneBridgeSettings,
 }: BubbleRendererProps) {
+  const [retriggerStatus, setRetriggerStatus] = useState<string | null>(null);
   const isUser = message.role === 'user';
   const exprLabel =
     !isUser && message.expressionHint
@@ -59,6 +79,30 @@ export function BubbleRenderer({
     !isUser && Array.isArray(message.groundingSources)
       ? message.groundingSources
       : [];
+
+  const deviceAction = !isUser ? message.deviceAction : undefined;
+  const safePrimaryUrl =
+    deviceAction?.primaryUrl && isSafeExternalUrl(deviceAction.primaryUrl)
+      ? deviceAction.primaryUrl
+      : undefined;
+  const safeFallbackUrl =
+    deviceAction?.fallbackUrl && isSafeExternalUrl(deviceAction.fallbackUrl)
+      ? deviceAction.fallbackUrl
+      : undefined;
+
+  const handleRetriggerDeviceAction = async () => {
+    if (!deviceAction) return;
+    const res = await executeDeviceCommand(deviceAction.command, undefined, {
+      forceLaunch: true,
+    });
+    setRetriggerStatus(
+      res.status === 'webhook_sent'
+        ? 'Enviado novamente'
+        : res.status === 'launched'
+          ? 'Acionado'
+          : res.subtitle
+    );
+  };
 
   return (
     <div
@@ -105,8 +149,8 @@ export function BubbleRenderer({
       <div
         className={`mina-scroll max-w-[92%] overflow-y-auto rounded-2xl leading-relaxed whitespace-pre-wrap break-words backdrop-blur-xl ${
           compact
-            ? 'max-h-[120px] px-3 py-2 text-xs sm:text-[13px]'
-            : 'max-h-[260px] px-3.5 py-2.5 text-sm'
+            ? 'max-h-[144px] px-3 py-2 text-xs sm:text-[13px]'
+            : 'max-h-[290px] px-3.5 py-2.5 text-sm'
         } ${
           isUser
             ? 'rounded-tr-sm border border-[#8B5CF6]/45 bg-[#8B5CF6]/30 text-[#F5F0FF] shadow-[0_6px_20px_rgba(88,45,175,0.22)]'
@@ -122,6 +166,94 @@ export function BubbleRenderer({
             />
           )}
         </div>
+
+        {deviceAction && (
+          <div className="mt-2.5 border-t border-[#C4A7FF]/16 pt-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5 font-semibold text-[#F5F0FF]">
+                {deviceAction.command.action === 'system_volume' ? (
+                  <Volume2
+                    className="h-3.5 w-3.5 shrink-0 text-[#F5A8D5]"
+                    aria-hidden="true"
+                  />
+                ) : deviceAction.command.action === 'open_media' ? (
+                  <Music2
+                    className="h-3.5 w-3.5 shrink-0 text-[#F5A8D5]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Smartphone
+                    className="h-3.5 w-3.5 shrink-0 text-[#F5A8D5]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate">{deviceAction.title}</span>
+              </div>
+              {deviceAction.status === 'webhook_sent' && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-300 whitespace-nowrap shrink-0">
+                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                  <span>Enviado</span>
+                </span>
+              )}
+            </div>
+
+            <p className="mt-1 text-[11px] leading-snug text-[#C4A7FF]/80">
+              {retriggerStatus ?? deviceAction.subtitle}
+            </p>
+
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              {safePrimaryUrl && (
+                <a
+                  href={safePrimaryUrl}
+                  target={
+                    safePrimaryUrl.startsWith('http') ? '_blank' : undefined
+                  }
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#F5A8D5]/45 bg-[#8B5CF6]/30 px-2.5 py-1 text-[11px] font-medium text-[#F5F0FF] whitespace-nowrap transition-colors hover:bg-[#8B5CF6]/48"
+                >
+                  <span>{deviceAction.primaryLabel || 'Abrir aplicativo'}</span>
+                  <ExternalLink
+                    className="h-3 w-3 shrink-0 text-[#F5A8D5]"
+                    aria-hidden="true"
+                  />
+                </a>
+              )}
+
+              {safeFallbackUrl && (
+                <a
+                  href={safeFallbackUrl}
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#C4A7FF]/25 bg-[#120B26]/80 px-2.5 py-1 text-[11px] font-medium text-[#E5DAFF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+                >
+                  <span>{deviceAction.fallbackLabel || 'Abrir direto'}</span>
+                </a>
+              )}
+
+              {deviceAction.status === 'webhook_sent' && !safePrimaryUrl && (
+                <button
+                  type="button"
+                  onClick={() => void handleRetriggerDeviceAction()}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#C4A7FF]/25 bg-[#120B26]/80 px-2.5 py-1 text-[11px] font-medium text-[#E5DAFF] whitespace-nowrap transition-colors hover:border-[#F5A8D5]/50 hover:text-white"
+                >
+                  <RotateCw className="h-3 w-3" aria-hidden="true" />
+                  <span>Executar de novo</span>
+                </button>
+              )}
+
+              {deviceAction.status === 'needs_bridge' &&
+                onOpenPhoneBridgeSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenPhoneBridgeSettings}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#F5A8D5]/45 bg-[#8B5CF6]/28 px-2.5 py-1 text-[11px] font-medium text-[#F5F0FF] whitespace-nowrap transition-colors hover:bg-[#8B5CF6]/45"
+                  >
+                    <Settings className="h-3 w-3 text-[#F5A8D5]" aria-hidden="true" />
+                    <span>Configurar ponte do celular</span>
+                  </button>
+                )}
+            </div>
+          </div>
+        )}
 
         {groundingSources.length > 0 && (
           <div className="mt-2 border-t border-[#C4A7FF]/14 pt-2">

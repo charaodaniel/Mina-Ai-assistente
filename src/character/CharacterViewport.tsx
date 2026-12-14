@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  CharacterSprite,
-  preloadCharacterCutout,
-} from '../components/CharacterSprite';
+import { CharacterSprite, preloadCharacterCutout } from '../components/CharacterSprite';
 import { MinaLedMatrix } from '../components/MinaLedMatrix';
 import { EXPRESSIONS_CATALOG } from '../core/expressionsManager';
 import type { LipSyncMouthState } from '../lip-sync/LipSyncEngine';
+import { SkeletalStageCanvas } from './engine2d/SkeletalStageCanvas';
 import type {
   AppearanceSettings,
   CharacterAnimationState,
@@ -29,6 +27,7 @@ import {
   LISTENING_MICRO_STATES,
   pickNextListeningMicroState,
 } from './listeningMicroEngine';
+import { useCharacterWalk } from './walkEngine';
 
 interface CharacterViewportProps {
   appearance: AppearanceSettings;
@@ -46,6 +45,10 @@ interface CharacterViewportProps {
   listeningAudioLevel?: number;
   mouthState?: LipSyncMouthState;
   touchImpulse?: TouchImpulse | null;
+  useSkeletal25DStage?: boolean;
+  isAnimStudioOpen?: boolean;
+  roomPanOffsetPx?: number;
+  isPanningRoom?: boolean;
 }
 
 const SCALE_MAP = {
@@ -76,6 +79,10 @@ export function CharacterViewport({
   listeningAudioLevel = 0,
   mouthState = 'closed',
   touchImpulse = null,
+  useSkeletal25DStage = false,
+  isAnimStudioOpen = false,
+  roomPanOffsetPx = 0,
+  isPanningRoom = false,
 }: CharacterViewportProps) {
   const controllerRef = useRef<CharacterController | null>(null);
   if (!controllerRef.current) {
@@ -288,6 +295,32 @@ export function CharacterViewport({
         isVisible: isTabVisible,
       });
 
+  const canWalk =
+    (appearance.walkAnimationEnabled ?? true) &&
+    appearance.ambientMotion &&
+    !reducedMotion &&
+    characterQuality !== 'eco' &&
+    isTabVisible &&
+    !isLedMatrix &&
+    snapshot.kind === 'sprite' &&
+    appearance.framing === 'full';
+
+  const walkState = useCharacterWalk({
+    enabled: canWalk,
+    isDrawerSection,
+    isWideDrawer,
+    isCodeMonitor,
+    isMonitorExpanded,
+    characterPosition: appearance.characterPosition,
+    framing: appearance.framing,
+    interactionState,
+    activeAnimation,
+    characterQuality,
+    reducedMotion,
+    temperament,
+    touchImpulse,
+  });
+
   const userScale = SCALE_MAP[appearance.characterScale] ?? 1;
   const intensity = INTENSITY_MAP[appearance.animationIntensity] ?? 1;
   const lipLiftY =
@@ -365,7 +398,7 @@ export function CharacterViewport({
     ? isDrawerSection
       ? 'items-center pt-[76px] pb-[138px] lg:pt-[84px] lg:pb-[96px]'
       : 'items-start pt-[78px] pb-[230px] sm:pt-[96px] lg:pt-[92px] lg:pb-[150px]'
-    : 'items-end pt-[68px] pb-[138px] lg:pt-[76px] lg:pb-[84px]';
+    : 'items-end pt-[50px] pb-0 lg:pt-[60px] lg:pb-0';
 
   const innerVerticalAlignClass = isLedMatrix
     ? isDrawerSection
@@ -411,61 +444,106 @@ export function CharacterViewport({
                 }
               />
             </div>
-          ) : (
+          ) : useSkeletal25DStage ? (
             <div
-              className="relative flex h-full w-full items-end justify-center origin-bottom transition-all duration-700 ease-out"
+              className="relative flex h-full w-full items-end justify-center origin-bottom pointer-events-none"
               style={{
-                transform: `translate3d(${combinedTranslateX}px, ${combinedTranslateY}px, 0) scale(${combinedScale}) rotate(${combinedRotate}deg)`,
-                filter: `brightness(${combinedBrightness})`,
+                transform: `translate3d(${isDrawerSection ? 0 : roomPanOffsetPx}px, 0, 0) scale(${userScale})`,
+                transition: isPanningRoom ? 'none' : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             >
-              {snapshot.kind === 'scene' ? (
+              <div
+                className={`relative flex items-end justify-center overflow-hidden h-full w-full ${
+                  isPortrait
+                    ? 'max-h-[min(680px,100%)] max-w-[min(480px,100%)]'
+                    : 'max-h-[min(780px,100%)] max-w-[min(560px,100%)]'
+                }`}
+              >
+                <SkeletalStageCanvas
+                  activeExpression={activeExpression}
+                  activeAnimation={activeAnimation}
+                  interactionState={interactionState}
+                  speechAmplitude={speechAmplitude}
+                  mouthState={mouthState}
+                  reducedMotion={reducedMotion}
+                  isPausedForStudio={isAnimStudioOpen}
+                />
+              </div>
+            </div>
+          ) : (
+            <div
+              className="relative flex h-full w-full items-end justify-center origin-bottom pointer-events-none"
+              style={{
+                transform: `translate3d(${(isDrawerSection ? 0 : roomPanOffsetPx) + walkState.walkTranslateX}px, 0, 0)`,
+                transition: isPanningRoom ? 'none' : 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1)',
+                willChange: 'transform',
+              }}
+            >
+              <div
+                className="relative flex h-full w-full items-end justify-center origin-bottom transition-transform duration-300 ease-out"
+                style={{
+                  transform: `scaleX(${walkState.facing})`,
+                }}
+              >
                 <div
-                  className="mb-2 overflow-hidden rounded-3xl border border-[#C4A7FF]/28 bg-[#120D24]/60 shadow-[0_24px_70px_rgba(8,5,18,0.85)] aspect-square shrink-0"
+                  className="relative flex h-full w-full items-end justify-center origin-bottom transition-all duration-700 ease-out"
                   style={{
-                    width: 'min(100%, 500px, calc(100dvh - 220px))',
+                    transform: `translate3d(${combinedTranslateX}px, ${combinedTranslateY}px, 0) scale(${combinedScale}) rotate(${combinedRotate}deg)`,
+                    filter: `brightness(${combinedBrightness})`,
                   }}
                 >
-                  <CharacterSprite
-                    src={snapshot.assetSrc}
-                    alt={snapshot.assetAlt}
-                    removeSolidBackdrop={false}
-                    isPortrait={isPortrait}
-                    variant="scene"
-                    className="h-full w-full"
-                  />
+                  {snapshot.kind === 'scene' ? (
+                    <div
+                      className="mb-2 overflow-hidden rounded-3xl border border-[#C4A7FF]/28 bg-[#120D24]/60 shadow-[0_24px_70px_rgba(8,5,18,0.85)] aspect-square shrink-0"
+                      style={{
+                        width: 'min(100%, 500px, calc(100dvh - 220px))',
+                      }}
+                    >
+                      <CharacterSprite
+                        src={snapshot.assetSrc}
+                        alt={snapshot.assetAlt}
+                        removeSolidBackdrop={false}
+                        isPortrait={isPortrait}
+                        variant="scene"
+                        className="h-full w-full"
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={`relative flex items-end justify-center overflow-hidden h-full w-full ${
+                        isPortrait
+                          ? 'max-h-[min(680px,100%)] max-w-[min(440px,100%)]'
+                          : 'max-h-[min(760px,100%)] max-w-[min(520px,100%)]'
+                      }`}
+                    >
+                      <CharacterSprite
+                        src={snapshot.assetSrc}
+                        alt={snapshot.assetAlt}
+                        removeSolidBackdrop={snapshot.removeSolidBackdrop}
+                        isPortrait={isPortrait}
+                        variant="sprite"
+                        liveMotion={useLiveMesh}
+                        animationState={activeAnimation}
+                        interactionState={interactionState}
+                        activeExpression={activeExpression}
+                        temperament={temperament}
+                        idleBodyState={idleBodyPose.state}
+                        idleSideBias={idleBodyPose.sideBias}
+                        listeningMicroState={listeningMicroPose.state}
+                        listeningSideBias={listeningMicroPose.sideBias}
+                        listeningAudioLevel={listeningAudioLevel}
+                        speechAmplitude={speechAmplitude}
+                        animationIntensity={appearance.animationIntensity}
+                        touchImpulse={touchImpulse}
+                        walkProgress={walkState.walkProgress}
+                        walkStridePhase={walkState.walkStridePhase}
+                        walkFacing={walkState.facing}
+                        className="h-full w-full"
+                      />
+                    </div>
+                  )}
                 </div>
-              ) : (
-                <div
-                  className={`relative flex items-end justify-center overflow-hidden h-full w-full ${
-                    isPortrait
-                      ? 'max-h-[min(680px,100%)] max-w-[min(440px,100%)]'
-                      : 'max-h-[min(760px,100%)] max-w-[min(520px,100%)]'
-                  }`}
-                >
-                  <CharacterSprite
-                    src={snapshot.assetSrc}
-                    alt={snapshot.assetAlt}
-                    removeSolidBackdrop={snapshot.removeSolidBackdrop}
-                    isPortrait={isPortrait}
-                    variant="sprite"
-                    liveMotion={useLiveMesh}
-                    animationState={activeAnimation}
-                    interactionState={interactionState}
-                    activeExpression={activeExpression}
-                    temperament={temperament}
-                    idleBodyState={idleBodyPose.state}
-                    idleSideBias={idleBodyPose.sideBias}
-                    listeningMicroState={listeningMicroPose.state}
-                    listeningSideBias={listeningMicroPose.sideBias}
-                    listeningAudioLevel={listeningAudioLevel}
-                    speechAmplitude={speechAmplitude}
-                    animationIntensity={appearance.animationIntensity}
-                    touchImpulse={touchImpulse}
-                    className="h-full w-full"
-                  />
-                </div>
-              )}
+              </div>
             </div>
           )}
         </div>

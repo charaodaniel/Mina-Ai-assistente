@@ -43,6 +43,7 @@ interface FloatingDialogueOverlayProps {
   onDismissSpontaneousReaction?: () => void;
   onReplayVoiceMessage: (message: ChatMessage) => Promise<void>;
   onOpenCodeMonitor?: (messageId: string) => void;
+  onOpenPhoneBridgeSettings?: () => void;
   responseConciseness?: PersonalityConciseness;
   onChangeConciseness?: (mode: PersonalityConciseness) => void;
 }
@@ -76,6 +77,7 @@ export function FloatingDialogueOverlay({
   onDismissSpontaneousReaction,
   onReplayVoiceMessage,
   onOpenCodeMonitor,
+  onOpenPhoneBridgeSettings,
   responseConciseness = 'natural',
   onChangeConciseness,
 }: FloatingDialogueOverlayProps) {
@@ -284,6 +286,7 @@ export function FloatingDialogueOverlay({
                   isPlayingVoice={isPlayingVoice}
                   onReplayVoice={onReplayVoiceMessage}
                   onOpenCodeMonitor={onOpenCodeMonitor}
+                  onOpenPhoneBridgeSettings={onOpenPhoneBridgeSettings}
                 />
               ))}
 
@@ -418,6 +421,7 @@ export function FloatingDialogueOverlay({
             isPlayingVoice={isPlayingVoice}
             onReplayVoice={onReplayVoiceMessage}
             onOpenCodeMonitor={onOpenCodeMonitor}
+            onOpenPhoneBridgeSettings={onOpenPhoneBridgeSettings}
           />
         ))}
 

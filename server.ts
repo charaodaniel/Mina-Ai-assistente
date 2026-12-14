@@ -173,6 +173,7 @@ async function createServer() {
           appearancePatch: execution.result.appearancePatch,
           alertCommand: execution.result.alertCommand,
           settingsCommand: execution.result.settingsCommand,
+          deviceCommand: execution.result.deviceCommand,
           groundingSources: execution.result.groundingSources,
           searchQueries: execution.result.searchQueries,
           provider: execution.usedProvider,
@@ -274,6 +275,11 @@ async function createServer() {
               });
             }
           },
+          onDevice: (deviceCommand) => {
+            if (!closed) {
+              sendSseEvent(res, { type: 'device', deviceCommand });
+            }
+          },
         }
       );
 
@@ -285,6 +291,7 @@ async function createServer() {
           appearancePatch: execution.result.appearancePatch,
           alertCommand: execution.result.alertCommand,
           settingsCommand: execution.result.settingsCommand,
+          deviceCommand: execution.result.deviceCommand,
           groundingSources: execution.result.groundingSources,
           searchQueries: execution.result.searchQueries,
           provider: execution.usedProvider,

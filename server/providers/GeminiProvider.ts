@@ -17,6 +17,7 @@ import {
 import type {
   AlertCommand,
   AppearancePatch,
+  DeviceCommand,
   ExpressionId,
   GroundingSource,
   OutfitId,
@@ -472,6 +473,7 @@ export class GeminiProvider implements AIProvider {
           appearancePatch: parsed.appearancePatch,
           alertCommand: parsed.alertCommand,
           settingsCommand: parsed.settingsCommand,
+          deviceCommand: parsed.deviceCommand,
           ...(grounding.groundingSources.length > 0
             ? { groundingSources: grounding.groundingSources }
             : {}),
@@ -520,7 +522,8 @@ export class GeminiProvider implements AIProvider {
     onGrounding?: (info: {
       groundingSources: GroundingSource[];
       searchQueries?: string[];
-    }) => void
+    }) => void,
+    onDevice?: (deviceCommand: DeviceCommand) => void
   ): Promise<ProviderGenerateResult> {
     const { ai } = ensureClients();
     const model = resolveGeminiModelId(input.modelId);
@@ -562,6 +565,7 @@ export class GeminiProvider implements AIProvider {
       let resolvedAppearance: AppearancePatch | undefined;
       let resolvedAlert: AlertCommand | undefined;
       let resolvedSettings: SettingsCommand | undefined;
+      let resolvedDevice: DeviceCommand | undefined;
       let resolvedGroundingSources: GroundingSource[] = [];
       let resolvedSearchQueries: string[] = [];
       let resolvedUsage: TokenUsageSnapshot | undefined;
@@ -648,6 +652,10 @@ export class GeminiProvider implements AIProvider {
             };
             onSettings?.(resolvedSettings);
           }
+          if (filtered.deviceCommand) {
+            resolvedDevice = filtered.deviceCommand;
+            onDevice?.(resolvedDevice);
+          }
           if (filtered.text.length > 0) {
             emittedAnyChunk = true;
             fullCleanText += filtered.text;
@@ -681,6 +689,10 @@ export class GeminiProvider implements AIProvider {
           };
           onSettings?.(resolvedSettings);
         }
+        if (tail.deviceCommand) {
+          resolvedDevice = tail.deviceCommand;
+          onDevice?.(resolvedDevice);
+        }
         if (tail.text.length > 0) {
           emittedAnyChunk = true;
           fullCleanText += tail.text;
@@ -703,6 +715,7 @@ export class GeminiProvider implements AIProvider {
           appearancePatch: resolvedAppearance,
           alertCommand: resolvedAlert,
           settingsCommand: resolvedSettings,
+          deviceCommand: resolvedDevice,
           ...(resolvedGroundingSources.length > 0
             ? { groundingSources: resolvedGroundingSources }
             : {}),
@@ -826,7 +839,7 @@ export class GeminiProvider implements AIProvider {
   ): Promise<ProviderSynthesizeResult> {
     const { ttsAi } = ensureClients();
     const cleanText = input.text
-      .replace(/\[\[(mood|look|alert|settings):[^\]]*\]\]/gi, '')
+      .replace(/\[\[(mood|look|alert|settings|device):[^\]]*\]\]/gi, '')
       .replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/gi, '$1')
       .replace(/https?:\/\/\S+/gi, '')
       .replace(/\[(\d+(?:,\s*\d+)*)\]/g, '')

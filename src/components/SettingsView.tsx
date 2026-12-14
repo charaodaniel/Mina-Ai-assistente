@@ -19,6 +19,14 @@ import {
 } from 'lucide-react';
 import { RENDERER_CATALOG } from '../character/CharacterController';
 import { REGISTERED_PROVIDERS } from '../core/aiProviderClient';
+import {
+  getBridgeModeLabel,
+  isPhoneBridgeConfigured,
+  isSafeWebhookUrl,
+  loadPhoneBridgeConfig,
+  savePhoneBridgeConfig,
+  executeDeviceCommand,
+} from '../core/deviceBridge';
 import { warmupLocalSpeechModels } from '../core/localVoiceEngine';
 import { useUsageStats } from '../core/usageTracker';
 import { VOICE_CATALOG } from '../core/voiceCatalog';
@@ -28,6 +36,8 @@ import type {
   AppearanceSettings,
   AppSettings,
   CharacterQuality,
+  PhoneBridgeConfig,
+  PhoneBridgeMode,
   ProviderHealthStatus,
   RendererEngineId,
   SttMode,
@@ -103,6 +113,41 @@ export function SettingsView({
   const [lastLocalVoice, setLastLocalVoice] = useState<VoiceName>(() =>
     settings.voiceName.startsWith('local:') ? settings.voiceName : 'local:F1'
   );
+  const [bridgeConfig, setBridgeConfig] = useState<PhoneBridgeConfig>(() =>
+    loadPhoneBridgeConfig()
+  );
+  const [bridgeTestNotice, setBridgeTestNotice] = useState<string | null>(null);
+
+  const updateBridgeConfig = (patch: Partial<PhoneBridgeConfig>) => {
+    setBridgeConfig((prev) => {
+      const next = { ...prev, ...patch };
+      savePhoneBridgeConfig(next);
+      return next;
+    });
+  };
+
+  const handleTestBridgeVolume = async () => {
+    const res = await executeDeviceCommand(
+      { action: 'system_volume', volumeOp: 'up' },
+      bridgeConfig,
+      { forceLaunch: true }
+    );
+    setBridgeTestNotice(res.subtitle);
+  };
+
+  const handleTestSpotify = async () => {
+    const res = await executeDeviceCommand(
+      {
+        action: 'open_media',
+        app: 'spotify',
+        appLabel: 'Spotify',
+        query: 'Anime Lofi Beats',
+      },
+      bridgeConfig,
+      { forceLaunch: true }
+    );
+    setBridgeTestNotice(res.subtitle);
+  };
 
   const isLocalVoiceMode =
     settings.voiceProvider === 'local' ||
@@ -1189,6 +1234,195 @@ export function SettingsView({
               ? 'Visão de tela ativada (Mina vê o cenário e a própria aparência)'
               : 'Visão de tela desativada'}
           </button>
+        </div>
+      </section>
+
+      {/* Controle do celular e ponte PWA */}
+      <section className="rounded-2xl border border-[#C4A7FF]/14 bg-[#120D24]/78 p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-[#F5F0FF] flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-[#F5A8D5]" aria-hidden="true" />
+              <span>Controle do celular e ponte PWA (Android / iOS)</span>
+            </h3>
+            <p className="mt-1 text-xs text-[#C4A7FF]/75 leading-relaxed">
+              Spotify, YouTube Music e YouTube abrem direto por link inteligente. Para controlar o volume físico do aparelho e buscar dentro do Morpheus / Morpheus YT, conecte seu app de automação.
+            </p>
+          </div>
+          <span className="text-[11px] font-medium text-[#F5A8D5] whitespace-nowrap">
+            {isPhoneBridgeConfigured(bridgeConfig)
+              ? `${getBridgeModeLabel(bridgeConfig.mode)} ativa`
+              : 'Somente links diretos'}
+          </span>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-3">
+          {(
+            [
+              { id: 'none', label: 'Apenas links' },
+              { id: 'macrodroid', label: 'MacroDroid' },
+              { id: 'tasker', label: 'Tasker / HTTP' },
+              { id: 'ios-shortcuts', label: 'Atalhos (iOS)' },
+              { id: 'custom-webhook', label: 'Webhook livre' },
+            ] as Array<{ id: PhoneBridgeMode; label: string }>
+          ).map((item) => {
+            const active = bridgeConfig.mode === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => updateBridgeConfig({ mode: item.id })}
+                aria-pressed={active}
+                className={`min-h-[40px] rounded-xl border px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'border-[#F5A8D5]/55 bg-[#8B5CF6]/28 text-white'
+                    : 'border-[#C4A7FF]/16 bg-[#0D091D]/70 text-[#C4A7FF]/80 hover:border-[#F5A8D5]/35 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {(bridgeConfig.mode === 'macrodroid' ||
+          bridgeConfig.mode === 'tasker' ||
+          bridgeConfig.mode === 'custom-webhook') && (
+          <div className="space-y-3 rounded-xl border border-[#C4A7FF]/14 bg-[#0D091D]/70 p-3.5">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="mina-bridge-webhook"
+                className="block text-xs font-medium text-[#E5DAFF]"
+              >
+                URL do Webhook ({getBridgeModeLabel(bridgeConfig.mode)})
+              </label>
+              <input
+                id="mina-bridge-webhook"
+                type="url"
+                value={bridgeConfig.webhookUrl}
+                onChange={(e) =>
+                  updateBridgeConfig({ webhookUrl: e.target.value })
+                }
+                placeholder={
+                  bridgeConfig.mode === 'macrodroid'
+                    ? 'https://trigger.macrodroid.com/SEU_ID/mina_controle'
+                    : 'http://127.0.0.1:8080/mina'
+                }
+                className="w-full rounded-xl border border-[#C4A7FF]/22 bg-[#140E2A]/85 px-3 py-2 text-xs text-[#F5F0FF] placeholder:text-[#C4A7FF]/40 focus:border-[#F5A8D5]/60 focus:outline-none"
+              />
+              {bridgeConfig.webhookUrl.trim() &&
+                !isSafeWebhookUrl(bridgeConfig.webhookUrl) && (
+                  <p className="text-[11px] text-rose-300">
+                    Informe uma URL válida começando com https:// ou http://.
+                  </p>
+                )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-[#C4A7FF]/80">Método HTTP</span>
+              <div className="flex items-center gap-1 rounded-lg border border-[#C4A7FF]/18 bg-[#140E2A] p-0.5">
+                {(['GET', 'POST'] as const).map((method) => (
+                  <button
+                    key={method}
+                    type="button"
+                    onClick={() => updateBridgeConfig({ webhookMethod: method })}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      bridgeConfig.webhookMethod === method
+                        ? 'bg-[#8B5CF6] text-white'
+                        : 'text-[#C4A7FF]/75 hover:text-white'
+                    }`}
+                  >
+                    {method}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-[#C4A7FF]/75">
+              Parâmetros enviados automaticamente na URL: <code className="text-[#F5A8D5]">action</code> (open_media, open_app, system_volume), <code className="text-[#F5A8D5]">app</code> (spotify, ytmusic, youtube, morpheus), <code className="text-[#F5A8D5]">q</code> (texto da busca), <code className="text-[#F5A8D5]">op</code> (up, down, mute, unmute, set) e <code className="text-[#F5A8D5]">volume</code> (0 a 100).
+            </p>
+          </div>
+        )}
+
+        {bridgeConfig.mode === 'ios-shortcuts' && (
+          <div className="space-y-2 rounded-xl border border-[#C4A7FF]/14 bg-[#0D091D]/70 p-3.5">
+            <label
+              htmlFor="mina-bridge-shortcut"
+              className="block text-xs font-medium text-[#E5DAFF]"
+            >
+              Nome do Atalho no app Atalhos (iPhone/iPad)
+            </label>
+            <input
+              id="mina-bridge-shortcut"
+              type="text"
+              value={bridgeConfig.shortcutName}
+              onChange={(e) =>
+                updateBridgeConfig({ shortcutName: e.target.value })
+              }
+              placeholder="Mina Controle"
+              className="w-full rounded-xl border border-[#C4A7FF]/22 bg-[#140E2A]/85 px-3 py-2 text-xs text-[#F5F0FF] placeholder:text-[#C4A7FF]/40 focus:border-[#F5A8D5]/60 focus:outline-none"
+            />
+            <p className="text-[11px] text-[#C4A7FF]/75">
+              A Mina passa a instrução como entrada de texto para esse atalho (ex.: <code className="text-[#F5A8D5]">volume:up</code> ou JSON com app e busca).
+            </p>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="mina-morpheus-target"
+            className="block text-xs font-medium text-[#E5DAFF]"
+          >
+            Pacote Android ou URI personalizado para Morpheus / Morpheus YT (opcional)
+          </label>
+          <input
+            id="mina-morpheus-target"
+            type="text"
+            value={bridgeConfig.morpheusUriOrPackage}
+            onChange={(e) =>
+              updateBridgeConfig({ morpheusUriOrPackage: e.target.value })
+            }
+            placeholder="Ex.: com.morpheus.yt ou morpheus://search?q={q}"
+            className="w-full rounded-xl border border-[#C4A7FF]/22 bg-[#0D091D]/80 px-3 py-2 text-xs text-[#F5F0FF] placeholder:text-[#C4A7FF]/40 focus:border-[#F5A8D5]/60 focus:outline-none"
+          />
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={bridgeConfig.autoLaunchLinks}
+          onClick={() =>
+            updateBridgeConfig({ autoLaunchLinks: !bridgeConfig.autoLaunchLinks })
+          }
+          className={`w-full rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-colors ${
+            bridgeConfig.autoLaunchLinks
+              ? 'border-[#F5A8D5]/45 bg-[#8B5CF6]/22 text-[#F5F0FF]'
+              : 'border-[#C4A7FF]/14 bg-[#0D091D]/65 text-[#C4A7FF]/75'
+          }`}
+        >
+          {bridgeConfig.autoLaunchLinks
+            ? 'Abrir links de mídia automaticamente ao pedir no chat'
+            : 'Mostrar somente botão no balão antes de abrir o app'}
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleTestSpotify()}
+            className="min-h-[38px] rounded-xl border border-[#C4A7FF]/22 bg-[#160E2E]/85 px-3 py-1.5 text-xs font-medium text-[#E5DAFF] transition-colors hover:border-[#F5A8D5]/45 hover:text-white"
+          >
+            Testar Spotify
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleTestBridgeVolume()}
+            className="min-h-[38px] rounded-xl border border-[#C4A7FF]/22 bg-[#160E2E]/85 px-3 py-1.5 text-xs font-medium text-[#E5DAFF] transition-colors hover:border-[#F5A8D5]/45 hover:text-white"
+          >
+            Testar Volume +
+          </button>
+          {bridgeTestNotice && (
+            <span className="text-[11px] text-[#F5A8D5]">{bridgeTestNotice}</span>
+          )}
         </div>
       </section>
 
