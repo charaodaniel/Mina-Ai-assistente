@@ -905,14 +905,14 @@ export function AnimationStudioModal({
                     <button
                       type="button"
                       onClick={() => {
-                        void sharedMinaController.loadDelicateCutoutPreset().then(() => {
+                        void sharedMinaController.loadOutfitPreset(activeOutfitId).then(() => {
                           syncFromEngine();
-                          flashStatus('Todas as 23 partes PNG da Mina recarregadas.');
+                          flashStatus('Todas as 23 partes PNG deste visual foram recarregadas.');
                         });
                       }}
                       className="w-full rounded-lg border border-[#F5A8D5]/45 bg-[#8B5CF6]/25 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#8B5CF6]/40 transition-colors"
                     >
-                      Recarregar todas as 23 partes PNG da Mina
+                      Recarregar as 23 partes PNG deste modelo
                     </button>
                   </div>
 

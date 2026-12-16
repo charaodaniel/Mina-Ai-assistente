@@ -131,16 +131,16 @@ export default function App() {
   const [isAnimStudioOpen, setIsAnimStudioOpen] = useState(false);
   const [useSkeletal25DStage, setUseSkeletal25DStage] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('mina.skeletal25d.stage') === 'true';
+      return window.localStorage.getItem('mina.skeletal25d.stage.v2') !== 'false';
     } catch {
-      return false;
+      return true;
     }
   });
 
   const handleToggleSkeletal25DStage = (enabled: boolean) => {
     setUseSkeletal25DStage(enabled);
     try {
-      window.localStorage.setItem('mina.skeletal25d.stage', String(enabled));
+      window.localStorage.setItem('mina.skeletal25d.stage.v2', String(enabled));
     } catch {
       // Ignore storage error
     }

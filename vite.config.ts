@@ -55,7 +55,10 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
@@ -92,12 +95,13 @@ export default defineConfig(() => {
             },
             {
               urlPattern: ({ url }) =>
-                url.pathname.startsWith('/src/assets/images/'),
-              handler: 'StaleWhileRevalidate',
+                url.pathname.startsWith('/src/assets/images/') ||
+                url.pathname.startsWith('/assets/mina-rig/'),
+              handler: 'NetworkFirst',
               options: {
-                cacheName: 'mina-visual-assets-cache-v2',
+                cacheName: 'mina-visual-assets-cache-v5',
                 expiration: {
-                  maxEntries: 30,
+                  maxEntries: 200,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {

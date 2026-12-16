@@ -3,6 +3,19 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-registerSW({ immediate: true });
+const updateSW = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    updateSW(true);
+  },
+});
+
+let isReloading = false;
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  if (!isReloading) {
+    isReloading = true;
+    window.location.reload();
+  }
+});
 
 createRoot(document.getElementById('root')!).render(<App />);

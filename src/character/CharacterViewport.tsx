@@ -398,7 +398,7 @@ export function CharacterViewport({
     ? isDrawerSection
       ? 'items-center pt-[76px] pb-[138px] lg:pt-[84px] lg:pb-[96px]'
       : 'items-start pt-[78px] pb-[230px] sm:pt-[96px] lg:pt-[92px] lg:pb-[150px]'
-    : 'items-end pt-[50px] pb-0 lg:pt-[60px] lg:pb-0';
+    : 'items-end pt-[50px] pb-[104px] sm:pb-[88px] lg:pt-[60px] lg:pb-[88px]';
 
   const innerVerticalAlignClass = isLedMatrix
     ? isDrawerSection

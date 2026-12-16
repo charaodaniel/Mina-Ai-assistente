@@ -110,9 +110,9 @@ export class Renderer {
 
     const snapshot = animator.getSnapshot();
     const scale = this.transparentStage
-      ? Math.min(1.62, Math.max(0.72, (height / 375) * 0.96))
-      : Math.min(1.12, Math.max(0.72, (height / 460) * 0.96));
-    const floorY = this.transparentStage ? height * 0.955 : height * 0.87;
+      ? Math.min(1.58, Math.max(0.70, Math.min((height / 375) * 0.94, width / 235)))
+      : Math.min(1.12, Math.max(0.70, Math.min((height / 460) * 0.94, width / 280)));
+    const floorY = this.transparentStage ? height * 0.95 : height * 0.87;
     const centerX = width * 0.5 + snapshot.rootOffsetX * scale;
 
     // 1. Calcula transforms iniciais para ancorar os pés ao chão sem flutuação nem efeito dependurado
@@ -130,7 +130,19 @@ export class Renderer {
     const soleR = footRight
       ? footRight.startY + (bindingR ? bindingR.height * (1.0 - bindingR.pivotY) : footRight.length) * scale
       : baseRootY + 140 * scale;
-    const lowestSoleY = Math.max(soleL, soleR);
+    let lowestSoleY = Math.max(soleL, soleR);
+
+    // Se o vestido ou quadril for longo (como no vestido de gala ou festa), ancora com base no comprimento do vestido
+    const bindingHips = animator.rigging.getBinding('hips');
+    if (bindingHips && bindingHips.visible) {
+      const hipsBone = probeTransforms['hips'];
+      if (hipsBone) {
+        const hipsSole = hipsBone.startY + bindingHips.height * (1.0 - bindingHips.pivotY) * scale;
+        if (hipsSole > lowestSoleY) {
+          lowestSoleY = hipsSole;
+        }
+      }
+    }
 
     // Corrige altura vertical para que a sola do pé toque com precisão o piso e a sombra de contato,
     // permitindo deslocamento vertical de corpo inteiro apenas para ações deliberadas (como sentar ou pular)
@@ -146,8 +158,18 @@ export class Renderer {
     );
     this.lastWorldTransforms = worldTransforms;
 
-    // 2. Cenário limpo de palco 2.5D (ou apenas sombra de contato quando sobre o quarto da Mina)
-    this.drawStageEnvironment(ctx, width, height, floorY, centerX, scale, snapshot.rootOffsetY);
+    // 2. Cenário limpo de palco 2.5D com sombras de contato nítidas sob cada pé da Mina
+    this.drawStageEnvironment(
+      ctx,
+      width,
+      height,
+      floorY,
+      centerX,
+      scale,
+      snapshot.rootOffsetY,
+      worldTransforms['footL'],
+      worldTransforms['footR']
+    );
 
     // 3. Ordena camadas dinamicamente considerando profundidade 2.5D do giro de cabeça (yaw)
     const bindings = animator.rigging.getAllBindings().map((binding) => {
@@ -188,7 +210,7 @@ export class Renderer {
           snapshot.breathAmount,
           hasSeparateEyes
         );
-      } else {
+      } else if (!binding.slot.startsWith('base')) {
         this.drawStyledMinaPart(
           ctx,
           binding.slot,
@@ -217,7 +239,9 @@ export class Renderer {
     floorY: number,
     centerX: number,
     scale: number,
-    rootOffsetY: number
+    rootOffsetY: number,
+    footL?: WorldBoneTransform,
+    footR?: WorldBoneTransform
   ): void {
     if (!this.transparentStage) {
       const bgGrad = ctx.createRadialGradient(
@@ -261,21 +285,58 @@ export class Renderer {
 
     // Sombra de contato realista da Mina no chão
     const shadowScale = Math.max(0.75, 1 - Math.abs(rootOffsetY) * 0.004);
+
+    // 1. Sombra ambiente central suave sob o corpo/vestido
     const shadowGrad = ctx.createRadialGradient(
       centerX,
       floorY + 2,
       4,
       centerX,
       floorY + 2,
-      54 * scale * shadowScale
+      64 * scale * shadowScale
     );
-    shadowGrad.addColorStop(0, 'rgba(5, 2, 14, 0.62)');
-    shadowGrad.addColorStop(0.65, 'rgba(15, 8, 34, 0.26)');
+    shadowGrad.addColorStop(0, 'rgba(5, 2, 14, 0.58)');
+    shadowGrad.addColorStop(0.55, 'rgba(15, 8, 34, 0.28)');
     shadowGrad.addColorStop(1, 'rgba(15, 8, 34, 0)');
     ctx.fillStyle = shadowGrad;
     ctx.beginPath();
-    ctx.ellipse(centerX, floorY + 2, 54 * scale * shadowScale, 11 * scale, 0, 0, Math.PI * 2);
+    ctx.ellipse(centerX, floorY + 2, 64 * scale * shadowScale, 13 * scale, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // 2. Pontos nítidos de apoio no solo sob cada sapato
+    if (footL) {
+      const footLGrad = ctx.createRadialGradient(
+        footL.startX,
+        floorY + 1,
+        1,
+        footL.startX,
+        floorY + 1,
+        22 * scale * shadowScale
+      );
+      footLGrad.addColorStop(0, 'rgba(3, 1, 8, 0.65)');
+      footLGrad.addColorStop(0.6, 'rgba(10, 4, 20, 0.24)');
+      footLGrad.addColorStop(1, 'rgba(10, 4, 20, 0)');
+      ctx.fillStyle = footLGrad;
+      ctx.beginPath();
+      ctx.ellipse(footL.startX, floorY + 1, 22 * scale * shadowScale, 6.5 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (footR) {
+      const footRGrad = ctx.createRadialGradient(
+        footR.startX,
+        floorY + 1,
+        1,
+        footR.startX,
+        floorY + 1,
+        22 * scale * shadowScale
+      );
+      footRGrad.addColorStop(0, 'rgba(3, 1, 8, 0.65)');
+      footRGrad.addColorStop(0.6, 'rgba(10, 4, 20, 0.24)');
+      footRGrad.addColorStop(1, 'rgba(10, 4, 20, 0)');
+      ctx.fillStyle = footRGrad;
+      ctx.beginPath();
+      ctx.ellipse(footR.startX, floorY + 1, 22 * scale * shadowScale, 6.5 * scale, 0, 0, Math.PI * 2);
+    }
   }
 
   private drawCustomPartImage(

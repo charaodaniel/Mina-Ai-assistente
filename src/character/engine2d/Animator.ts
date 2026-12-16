@@ -29,6 +29,39 @@ export interface AnimatorSnapshot {
   hairAngles: ReturnType<HairStrandPhysics['getSnapshot']>;
 }
 
+const CLIP_NEUTRAL_ANGLES: Record<string, number> = {
+  hips: 0,
+  spine: 0,
+  chest: 0,
+  neck: 0,
+  head: 0,
+  shoulderL: 0.025,
+  upperArmL: 0.44,
+  forearmL: -0.22,
+  handL: 0.07,
+  shoulderR: -0.025,
+  upperArmR: -0.44,
+  forearmR: 0.22,
+  handR: -0.07,
+  thighL: -0.02,
+  shinL: 0.015,
+  footL: 0,
+  thighR: 0.02,
+  shinR: -0.015,
+  footR: 0,
+};
+
+const LEG_BONE_IDS = new Set([
+  'thighL',
+  'thighR',
+  'shinL',
+  'shinR',
+  'footL',
+  'footR',
+]);
+
+const ACTIVE_LEG_CLIP_IDS = new Set(['walk', 'sitting', 'happyJump']);
+
 export class Animator {
   readonly skeleton: Skeleton;
   readonly rigging: Rigging;
@@ -191,7 +224,10 @@ export class Animator {
     const clip = this.getActiveClip();
     const boneAngles: Record<string, number> = {};
     for (const bone of this.skeleton.getAllBones()) {
-      boneAngles[bone.id] = Number(bone.angle.toFixed(4));
+      const neutral = CLIP_NEUTRAL_ANGLES[bone.id] ?? 0;
+      const scale = this.getBoneClipDeltaScale(bone.id, clip.id);
+      const encoded = neutral + (bone.angle - bone.restAngle) / scale;
+      boneAngles[bone.id] = Number(encoded.toFixed(4));
     }
     const updated = upsertKeyframe(clip, {
       time: Number(this.currentTime.toFixed(2)),
@@ -256,24 +292,57 @@ export class Animator {
     };
   }
 
+  private getBoneClipDeltaScale(boneId: string, clipId: string): number {
+    if (LEG_BONE_IDS.has(boneId)) {
+      return ACTIVE_LEG_CLIP_IDS.has(clipId) ? 0.85 : 0.35;
+    }
+    if (boneId === 'hips' && !ACTIVE_LEG_CLIP_IDS.has(clipId)) {
+      return 0.65;
+    }
+    return 1;
+  }
+
+  private resolveTargetBoneAngle(
+    boneId: string,
+    restAngle: number,
+    sampledAngle: number | undefined,
+    clipId: string
+  ): number {
+    if (sampledAngle === undefined) return restAngle;
+    const neutral = CLIP_NEUTRAL_ANGLES[boneId] ?? 0;
+    const scale = this.getBoneClipDeltaScale(boneId, clipId);
+    return restAngle + (sampledAngle - neutral) * scale;
+  }
+
   private applyPoseAtCurrentTime(dt: number, worldHeadTransform?: WorldBoneTransform): void {
     const clip = this.getActiveClip();
     const sampled = sampleClipAtTime(clip, this.currentTime);
 
-    let targetPose = sampled;
+    // Converte o pose do clipe para o espaço calibrado do figurino atual
+    const resolvedAngles: Record<string, number> = {};
+    for (const bone of this.skeleton.getAllBones()) {
+      resolvedAngles[bone.id] = this.resolveTargetBoneAngle(
+        bone.id,
+        bone.restAngle,
+        sampled.boneAngles[bone.id],
+        clip.id
+      );
+    }
+
+    let targetPose: SampledPose = {
+      ...sampled,
+      boneAngles: resolvedAngles,
+    };
+
     if (this.blendFromPose) {
       const t = Math.min(1, this.blendElapsed / this.blendDuration);
       const smooth = t * t * (3 - 2 * t);
       const blendedAngles: Record<string, number> = {};
-      const ids = new Set([
-        ...Object.keys(this.blendFromPose.boneAngles),
-        ...Object.keys(sampled.boneAngles),
-      ]);
-      for (const id of ids) {
-        const rest = this.skeleton.getBone(id)?.restAngle ?? 0;
-        const a = this.blendFromPose.boneAngles[id] ?? rest;
-        const b = sampled.boneAngles[id] ?? rest;
-        blendedAngles[id] = a + (b - a) * smooth;
+      for (const bone of this.skeleton.getAllBones()) {
+        const rest = bone.restAngle;
+        const a = this.blendFromPose.boneAngles[bone.id] ?? rest;
+        const b = resolvedAngles[bone.id] ?? rest;
+        blendedAngles[bone.id] = a + (b - a) * smooth;
       }
       targetPose = {
         boneAngles: blendedAngles,

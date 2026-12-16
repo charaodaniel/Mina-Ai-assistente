@@ -22,7 +22,18 @@ export type BodyPartSlot =
   | 'footL'
   | 'thighR'
   | 'shinR'
-  | 'footR';
+  | 'footR'
+  | 'baseChest'
+  | 'baseTorso'
+  | 'baseHips'
+  | 'baseUpperArmL'
+  | 'baseUpperArmR'
+  | 'baseForearmL'
+  | 'baseForearmR'
+  | 'baseThighL'
+  | 'baseThighR'
+  | 'baseShinL'
+  | 'baseShinR';
 
 export interface BodyPartAsset {
   slot: BodyPartSlot;
@@ -58,6 +69,18 @@ export const BODY_PART_CATALOG: Array<{ slot: BodyPartSlot; label: string }> = [
   { slot: 'thighR', label: 'Coxa Direita' },
   { slot: 'shinR', label: 'Perna Direita' },
   { slot: 'footR', label: 'Pé Direito' },
+  // Camada base anatômica / Lingerie por baixo das roupas
+  { slot: 'baseChest', label: 'Base / Lingerie Busto' },
+  { slot: 'baseTorso', label: 'Base / Lingerie Tronco' },
+  { slot: 'baseHips', label: 'Base / Lingerie Quadril' },
+  { slot: 'baseThighL', label: 'Base Coxa Esquerda' },
+  { slot: 'baseThighR', label: 'Base Coxa Direita' },
+  { slot: 'baseShinL', label: 'Base Perna Esquerda' },
+  { slot: 'baseShinR', label: 'Base Perna Direita' },
+  { slot: 'baseUpperArmL', label: 'Base Braço Esquerdo' },
+  { slot: 'baseUpperArmR', label: 'Base Braço Direito' },
+  { slot: 'baseForearmL', label: 'Base Antebraço Esquerdo' },
+  { slot: 'baseForearmR', label: 'Base Antebraço Direito' },
 ];
 
 /**
